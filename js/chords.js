@@ -35,6 +35,51 @@ export const CHORDS = [
 
 export const GROUPS = ["Start here", "Sevenths", "Next steps"];
 
+const PC = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+const SPELL = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+
+// Movable barre shapes for any root. f = barre fret.
+const SHAPES = {
+  "": [
+    { base: 4, make: (f) => ({ frets: [f, f + 2, f + 2, f + 1, f, f], fingers: [1, 3, 4, 2, 1, 1], barre: { fret: f, from: 0, to: 5 } }) },
+    { base: 9, make: (f) => ({ frets: [-1, f, f + 2, f + 2, f + 2, f], fingers: [0, 1, 2, 3, 4, 1], barre: { fret: f, from: 1, to: 5 } }) },
+  ],
+  m: [
+    { base: 4, make: (f) => ({ frets: [f, f + 2, f + 2, f, f, f], fingers: [1, 3, 4, 1, 1, 1], barre: { fret: f, from: 0, to: 5 } }) },
+    { base: 9, make: (f) => ({ frets: [-1, f, f + 2, f + 2, f + 1, f], fingers: [0, 1, 3, 4, 2, 1], barre: { fret: f, from: 1, to: 5 } }) },
+  ],
+  "7": [
+    { base: 4, make: (f) => ({ frets: [f, f + 2, f, f + 1, f, f], fingers: [1, 3, 1, 2, 1, 1], barre: { fret: f, from: 0, to: 5 } }) },
+    { base: 9, make: (f) => ({ frets: [-1, f, f + 2, f, f + 2, f], fingers: [0, 1, 3, 1, 4, 1], barre: { fret: f, from: 1, to: 5 } }) },
+  ],
+};
+
+// Splits "F#m" into root "F#" and quality "m".
+function parseName(name) {
+  const m = /^([A-G](?:#|b)?)(.*)$/.exec(String(name).trim());
+  if (!m || PC[m[1]] === undefined) return null;
+  return { pc: PC[m[1]], quality: m[2] };
+}
+
+// Same chord, spelled the way this app names it (A# -> Bb, Gb -> F#, ...).
+export function canonicalName(name) {
+  const p = parseName(name);
+  return p ? SPELL[p.pc] + p.quality : name;
+}
+
+// Library shape if we have one, otherwise the lowest barre shape that fits.
 export function findChord(name) {
-  return CHORDS.find((c) => c.name === name);
+  const exact = CHORDS.find((c) => c.name === name);
+  if (exact) return exact;
+  const p = parseName(name);
+  if (!p) return undefined;
+  const canon = SPELL[p.pc] + p.quality;
+  const lib = CHORDS.find((c) => c.name === canon);
+  if (lib) return { ...lib, name };
+  const shapes = SHAPES[p.quality];
+  if (!shapes) return undefined;
+  const options = shapes.map((sh) => ({ sh, f: (p.pc - sh.base + 12) % 12 || 12 }));
+  options.sort((a, b) => a.f - b.f);
+  const { sh, f } = options[0];
+  return { name, group: "Barre", ...sh.make(f), tip: `Barre chord: index finger across fret ${f}.` };
 }

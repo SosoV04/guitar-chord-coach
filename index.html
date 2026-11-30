@@ -114,8 +114,20 @@
         </div>
       </div>
 
+      <div class="detect-card" id="pa-detect">
+        <strong>Get the chords automatically</strong>
+        <p class="hint" id="pa-detect-help">Press the button below. In the box that pops up, choose <b>this tab</b> and switch on <b>Also share tab audio</b>. Then play the video. Chords appear as the song plays and are saved, so next time they show up right on cue.</p>
+        <div class="row">
+          <button class="primary" id="pa-listen">🎧 Listen &amp; detect chords</button>
+          <button class="secondary" id="pa-mic">Use microphone instead</button>
+          <button class="secondary" id="pa-stop" hidden>Stop listening</button>
+          <button class="secondary" id="pa-clear">Clear chords</button>
+        </div>
+        <div class="status" id="pa-status" aria-live="polite"></div>
+      </div>
+
       <h2>Chord timeline</h2>
-      <div class="timeline" id="pa-timeline"><p class="muted">No chords yet. Use “Add chords” below while the video plays.</p></div>
+      <div class="timeline" id="pa-timeline"><p class="muted">No chords yet. Press “Listen &amp; detect chords”, then play the video.</p></div>
       <div class="row" id="pa-nudge" hidden>
         <span class="muted" id="pa-sel-label"></span>
         <button class="secondary" data-nudge="-0.25">◀ 0.25s earlier</button>
@@ -124,8 +136,8 @@
       </div>
 
       <details class="add-chords" id="pa-add">
-        <summary>Add chords</summary>
-        <p class="hint">Play the video and tap a chord the moment it changes. It gets placed at the current time. Slow the video down if it helps.</p>
+        <summary>Fix chords by hand</summary>
+        <p class="hint">Detection gets most chords right but not all. Tap a chord in the timeline to select it, then move or remove it. To add one, play the video and tap a chord below at the moment it changes.</p>
         <div class="palette" id="pa-palette"></div>
         <form class="row" id="pa-custom">
           <input id="pa-custom-name" type="text" placeholder="Other chord, e.g. F#m" aria-label="Other chord name" maxlength="10">

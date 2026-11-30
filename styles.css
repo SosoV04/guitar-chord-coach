@@ -148,3 +148,7 @@ input[type=url], input[type=text] {
 }
 .palette button:active { background: var(--accent); color: var(--accent-text); }
 .file-btn { display: inline-flex; align-items: center; border-radius: 999px; padding: 10px 22px; cursor: pointer; border: 1px solid var(--line); min-height: 44px; }
+.detect-card { margin: 16px 0 0; background: var(--surface); border: 2px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; }
+.detect-card .hint { margin: 6px 0 0; }
+.detect-card .row { margin: 10px 0 4px; }
+.status { color: var(--muted); font-size: .95rem; min-height: 1.4em; }

@@ -1,5 +1,6 @@
 // Play-along view: a YouTube player plus a chord timeline that follows the video.
 import { CHORDS, findChord } from "./chords.js";
+import { ChordDetector, getTabAudio, getMicAudio } from "./detect.js";
 import { chordSVG } from "./diagram.js";
 
 const $ = (id) => document.getElementById(id);
@@ -139,7 +140,7 @@ function activeIndex(t) {
 function renderTimeline() {
   const tl = $("pa-timeline");
   if (!song.chords.length) {
-    tl.innerHTML = `<p class="muted">No chords yet. Use “Add chords” below while the video plays.</p>`;
+    tl.innerHTML = `<p class="muted">No chords yet. Press “Listen &amp; detect chords”, then play the video.</p>`;
   } else {
     tl.innerHTML = song.chords.map((c, i) =>
       `<button class="chip${i === selected ? " selected" : ""}" data-i="${i}"><b>${esc(c.name)}</b><small>${fmt(c.t)}</small></button>`
@@ -191,9 +192,80 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
+// ---------- automatic detection ----------
+let detector = null;
+const isPlaying = () => playerReady && player.getPlayerState?.() === 1;
+
+function addDetected(name, t) {
+  // replace anything already on the timeline close to this moment (re-detecting a section)
+  song.chords = song.chords.filter((c) => Math.abs(c.t - t) >= 1);
+  const before = song.chords.filter((c) => c.t < t).pop();
+  if (before && before.name === name) return;
+  song.chords.push({ t: Math.round(t * 100) / 100, name, auto: true });
+  song.chords.sort((a, b) => a.t - b.t);
+  persist();
+  renderTimeline();
+}
+
+function setListening(on) {
+  $("pa-listen").hidden = on;
+  $("pa-mic").hidden = on;
+  $("pa-stop").hidden = !on;
+}
+
+function stopListening(message = "") {
+  detector?.stop();
+  detector = null;
+  setListening(false);
+  $("pa-status").textContent = message;
+}
+
+async function startListening(useMic) {
+  if (!song.videoId) { $("pa-status").textContent = "Load a YouTube video first."; return; }
+  let stream;
+  try {
+    if (!useMic && !navigator.mediaDevices?.getDisplayMedia) throw new Error("unsupported");
+    stream = useMic ? await getMicAudio() : await getTabAudio();
+  } catch (err) {
+    const msg = err.message === "no-audio"
+      ? "No sound was shared. Try again and switch on “Also share tab audio”."
+      : err.message === "unsupported"
+        ? "This browser can't share tab audio. Use Chrome or Edge, or press “Use microphone instead”."
+        : err.name === "NotAllowedError" ? "Sharing was cancelled." : `Couldn't start listening (${err.message}).`;
+    $("pa-status").textContent = msg;
+    return;
+  }
+  detector = new ChordDetector({
+    getTime: now,
+    isPlaying,
+    onChord: addDetected,
+    onFrame: (name, score, playing) => {
+      $("pa-status").textContent = !playing
+        ? "Listening. Press play on the video."
+        : name ? `Listening… hearing ${name}` : "Listening… no clear chord right now";
+    },
+  });
+  stream.getTracks().forEach((tr) => tr.addEventListener("ended", () => stopListening("Stopped listening.")));
+  await detector.start(stream);
+  setListening(true);
+  $("pa-status").textContent = "Listening. Press play on the video.";
+  if (playerReady && !isPlaying()) player.playVideo();
+}
+
 // ---------- wiring ----------
 export function initPlayAlong() {
   $("pa-palette").innerHTML = CHORDS.map((c) => `<button type="button" data-chord="${c.name}">${c.name}</button>`).join("");
+
+  $("pa-listen").addEventListener("click", () => startListening(false));
+  $("pa-mic").addEventListener("click", () => startListening(true));
+  $("pa-stop").addEventListener("click", () => stopListening("Stopped listening. Your chords are saved."));
+  $("pa-clear").addEventListener("click", () => {
+    if (!song.chords.length || !confirm("Remove all chords from this song?")) return;
+    song.chords = [];
+    selected = -1;
+    persist();
+    renderTimeline();
+  });
 
   $("pa-load").addEventListener("submit", (e) => {
     e.preventDefault();
