@@ -72,10 +72,75 @@
 
     <!-- Play along (step 2) -->
     <section id="playalong" class="view" hidden>
-      <div class="card soon">
-        <h2>Play along with YouTube</h2>
-        <p>Coming next: paste a YouTube link and see each chord light up as the song plays.</p>
+      <div class="row song-bar">
+        <select id="pa-songs" aria-label="Your songs"></select>
+        <button id="pa-new" class="secondary">New song</button>
+        <button id="pa-delete" class="secondary" hidden>Delete song</button>
       </div>
+
+      <form id="pa-load" class="row">
+        <input id="pa-url" type="url" placeholder="Paste a YouTube link" aria-label="YouTube link" required>
+        <button class="primary">Load video</button>
+      </form>
+
+      <div class="pa-layout">
+        <div>
+          <div class="video-wrap"><div id="pa-player"></div>
+            <div class="video-empty" id="pa-empty">Paste a YouTube link above to start.</div>
+          </div>
+          <div class="row">
+            <label>Speed
+              <select id="pa-speed">
+                <option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1×</option>
+              </select>
+            </label>
+            <label>Song name <input id="pa-title" type="text" placeholder="Untitled song"></label>
+          </div>
+        </div>
+
+        <div class="now-next">
+          <div class="now">
+            <div class="label">Now</div>
+            <div class="now-name" id="pa-now-name">–</div>
+            <div id="pa-now-diagram"></div>
+          </div>
+          <div class="next">
+            <div class="label">Next <span id="pa-next-in"></span></div>
+            <div class="next-name" id="pa-next-name">–</div>
+            <div id="pa-next-diagram"></div>
+          </div>
+        </div>
+      </div>
+
+      <h2>Chord timeline</h2>
+      <div class="timeline" id="pa-timeline"><p class="muted">No chords yet. Use “Add chords” below while the video plays.</p></div>
+      <div class="row" id="pa-nudge" hidden>
+        <span class="muted" id="pa-sel-label"></span>
+        <button class="secondary" data-nudge="-0.25">◀ 0.25s earlier</button>
+        <button class="secondary" data-nudge="0.25">0.25s later ▶</button>
+        <button class="secondary" id="pa-sel-delete">Remove</button>
+      </div>
+
+      <details class="add-chords" id="pa-add">
+        <summary>Add chords</summary>
+        <p class="hint">Play the video and tap a chord the moment it changes. It gets placed at the current time. Slow the video down if it helps.</p>
+        <div class="palette" id="pa-palette"></div>
+        <form class="row" id="pa-custom">
+          <input id="pa-custom-name" type="text" placeholder="Other chord, e.g. F#m" aria-label="Other chord name" maxlength="10">
+          <button class="secondary">Add at current time</button>
+          <button type="button" class="secondary" id="pa-undo">Remove last</button>
+        </form>
+      </details>
+
+      <details class="add-chords">
+        <summary>Backup</summary>
+        <div class="row">
+          <button class="secondary" id="pa-export">Download my songs</button>
+          <label class="secondary file-btn">Restore from file<input type="file" id="pa-import" accept="application/json" hidden></label>
+        </div>
+      </details>
     </section>
   </main>
 

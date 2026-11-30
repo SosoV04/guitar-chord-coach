@@ -7,9 +7,9 @@ A small web app for learning guitar chords fast, and (coming soon) playing along
 - **Flashcards**: see a chord name, make the shape, flip to check. Chords you miss come up more often.
 - **Name it**: see a diagram, pick the right chord name.
 - **Chord changes**: the one-minute changes exercise, with your best score saved per chord pair.
+- **Play along**: paste a YouTube link, tap chords in as the song plays, and the timeline then shows the current and next chord with diagrams. Songs are saved in your browser, with a backup download.
 
 ## Coming next
-- **Play along**: paste a YouTube link and see each chord light up as the song plays.
 - **Automatic chords**: detect the chords from the song's audio in your browser.
 
 ## Running it

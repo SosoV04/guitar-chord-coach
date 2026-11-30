@@ -1,6 +1,7 @@
 import { CHORDS, GROUPS, findChord } from "./chords.js";
 import { chordSVG } from "./diagram.js";
 import { strum } from "./sound.js";
+import { initPlayAlong } from "./playalong.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -155,3 +156,4 @@ $("chg-save").addEventListener("click", () => {
   $("chg-count").value = "";
   renderPair();
 });
+initPlayAlong();
