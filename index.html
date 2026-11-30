@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chord Coach</title>
+  <meta name="description" content="Learn guitar chords fast and play along with songs.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎸</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1>🎸 Chord Coach</h1>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-view="library" aria-selected="true">Chords</button>
+      <button role="tab" data-view="drill">Flashcards</button>
+      <button role="tab" data-view="quiz">Name it</button>
+      <button role="tab" data-view="changes">Chord changes</button>
+      <button role="tab" data-view="playalong">Play along</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Chord library -->
+    <section id="library" class="view">
+      <p class="hint">Tap a chord to hear it. Numbers are fingers: 1 index, 2 middle, 3 ring, 4 pinky. ○ = play open, ✕ = don't play.</p>
+      <div id="library-groups"></div>
+    </section>
+
+    <!-- Flashcards -->
+    <section id="drill" class="view" hidden>
+      <p class="hint">Read the name, make the shape on your guitar, then flip the card to check.</p>
+      <div class="card" id="drill-card">
+        <div class="card-name" id="drill-name"></div>
+        <div class="card-body" id="drill-body"></div>
+      </div>
+      <div class="row center">
+        <button id="drill-flip" class="primary">Show diagram</button>
+        <button id="drill-again" class="secondary" hidden>Again</button>
+        <button id="drill-good" class="primary" hidden>Got it</button>
+      </div>
+      <p class="muted center" id="drill-stats"></p>
+    </section>
+
+    <!-- Name that chord -->
+    <section id="quiz" class="view" hidden>
+      <p class="hint">Which chord is this?</p>
+      <div class="card"><div class="card-body" id="quiz-diagram"></div></div>
+      <div class="choices" id="quiz-choices"></div>
+      <p class="muted center" id="quiz-score"></p>
+    </section>
+
+    <!-- One-minute changes -->
+    <section id="changes" class="view" hidden>
+      <p class="hint">Pick two chords and switch between them as many times as you can in one minute. Count each clean change. Beat your best score.</p>
+      <div class="row center">
+        <select id="chg-a" aria-label="First chord"></select>
+        <span>⇄</span>
+        <select id="chg-b" aria-label="Second chord"></select>
+      </div>
+      <div class="pair" id="chg-diagrams"></div>
+      <div class="timer" id="chg-timer">1:00</div>
+      <div class="row center">
+        <button id="chg-start" class="primary">Start</button>
+      </div>
+      <div class="row center" id="chg-record" hidden>
+        <label>Changes you made: <input type="number" id="chg-count" min="0" max="200" inputmode="numeric"></label>
+        <button id="chg-save" class="primary">Save</button>
+      </div>
+      <p class="muted center" id="chg-best"></p>
+    </section>
+
+    <!-- Play along (step 2) -->
+    <section id="playalong" class="view" hidden>
+      <div class="card soon">
+        <h2>Play along with YouTube</h2>
+        <p>Coming next: paste a YouTube link and see each chord light up as the song plays.</p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

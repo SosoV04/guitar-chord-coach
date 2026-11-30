@@ -1,0 +1,105 @@
+:root {
+  --bg: #faf7f2;
+  --surface: #ffffff;
+  --text: #2b2620;
+  --muted: #7a7064;
+  --line: #d9d0c4;
+  --accent: #c2571a;
+  --accent-text: #ffffff;
+  --dot: #2b2620;
+  --good: #2f7d4f;
+  --bad: #b23a3a;
+  --radius: 14px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1916;
+    --surface: #26231f;
+    --text: #f1ebe3;
+    --muted: #a89d90;
+    --line: #4a443d;
+    --accent: #e7823f;
+    --accent-text: #1b1916;
+    --dot: #f1ebe3;
+    --good: #5cbf85;
+    --bad: #e07070;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.top {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding: 12px 16px 0;
+}
+h1 { margin: 0 0 8px; font-size: 1.3rem; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; }
+.tabs button {
+  border: 0; background: none; color: var(--muted);
+  padding: 8px 12px; font: inherit; cursor: pointer; white-space: nowrap;
+  border-bottom: 3px solid transparent;
+}
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+main { max-width: 960px; margin: 0 auto; padding: 16px; }
+.hint { color: var(--muted); margin-top: 0; }
+.muted { color: var(--muted); }
+.center { text-align: center; justify-content: center; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+
+h2 { font-size: 1.1rem; margin: 24px 0 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.chord-tile {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 10px 6px 6px; text-align: center; cursor: pointer; color: var(--text); font: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+}
+.chord-tile:hover { border-color: var(--accent); }
+.chord-tile .name { font-weight: 700; font-size: 1.15rem; }
+.chord-tile .tip { font-size: .75rem; color: var(--muted); padding: 0 4px; }
+.chord-tile svg { width: 100%; height: auto; max-width: 140px; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  max-width: 340px; margin: 0 auto; padding: 20px; text-align: center; min-height: 260px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.card-name { font-size: 3rem; font-weight: 800; }
+.card-body svg { max-width: 100%; height: auto; }
+.card.soon { max-width: 520px; min-height: 0; }
+
+button.primary, button.secondary, .choices button {
+  font: inherit; border-radius: 999px; padding: 10px 22px; cursor: pointer; min-height: 44px;
+}
+button.primary { background: var(--accent); color: var(--accent-text); border: 0; font-weight: 600; }
+button.secondary { background: none; color: var(--text); border: 1px solid var(--line); }
+
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 340px; margin: 16px auto; }
+.choices button { background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 1.1rem; }
+.choices button.right { background: var(--good); color: #fff; border-color: var(--good); }
+.choices button.wrong { background: var(--bad); color: #fff; border-color: var(--bad); }
+
+select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+input[type=number] { font: inherit; width: 80px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.pair { display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; }
+.pair svg { width: 140px; height: auto; }
+.timer { font-size: 3.5rem; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* diagram parts */
+.diagram .fret, .diagram .string { stroke: var(--line); stroke-width: 1.5; }
+.diagram .string { stroke: var(--muted); }
+.diagram .nut { fill: var(--text); }
+.diagram .dot { fill: var(--dot); }
+.diagram .finger { fill: var(--bg); font-weight: 700; font-family: system-ui, sans-serif; }
+.diagram .open { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.diagram .mute { stroke: var(--muted); stroke-width: 1.8; }
+.diagram .fretnum { fill: var(--muted); font-size: 11px; }
