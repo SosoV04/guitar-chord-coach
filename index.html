@@ -138,6 +138,28 @@
         </details>
       </div>
 
+      <div class="game-start" id="gm-launch">
+        <button class="primary big-btn" id="gm-open">🎮 Play it: you play, the app listens</button>
+        <span class="muted">Play the song on your guitar and score points for every chord and note you get right.</span>
+      </div>
+
+      <div class="game" id="gm" hidden>
+        <div class="game-top">
+          <div class="score-box"><div class="label">Score</div><div class="score" id="gm-score">0</div></div>
+          <div class="score-box"><div class="label">Streak</div><div class="score" id="gm-streak">0</div></div>
+          <div class="score-box"><div class="label">Best</div><div class="score muted" id="gm-best">–</div></div>
+          <div class="hear"><div class="label">I hear</div><div class="hear-name" id="gm-hear">–</div><div class="meter"><div id="gm-level"></div></div></div>
+        </div>
+        <div class="lane" id="gm-lane"><div class="hitline"></div><div class="cues" id="gm-cues"></div><div class="lane-msg" id="gm-msg"></div></div>
+        <div class="row game-controls">
+          <button class="primary" id="gm-go">▶ Start</button>
+          <label class="check"><input type="checkbox" id="gm-wait"> Wait for me (pauses until you play it right)</label>
+          <label class="check"><input type="checkbox" id="gm-sound"> Hear the video (use headphones)</label>
+          <button class="secondary" id="gm-close">Back to editing</button>
+        </div>
+        <div class="results" id="gm-results" hidden></div>
+      </div>
+
       <div class="pa-layout">
         <div class="pa-video">
           <div class="video-wrap" id="pa-wrap"><div id="pa-player"></div>

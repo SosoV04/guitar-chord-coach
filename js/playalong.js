@@ -6,6 +6,7 @@ import { chordSVG } from "./diagram.js";
 import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
 import { playNote } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
+import { initGame, stopGame } from "./game.js";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "songs";
@@ -41,6 +42,8 @@ const media = {
   play: () => { if (isFile()) video().play().catch(() => {}); else if (playerReady) player.playVideo(); },
   pause: () => { if (isFile()) video().pause(); else if (playerReady) player.pauseVideo(); },
   rate: (r) => { video().playbackRate = r; if (playerReady) player.setPlaybackRate(r); },
+  mute: (on) => { video().muted = on; if (playerReady) on ? player.mute() : player.unMute(); },
+  ended: () => (isFile() ? video().ended : playerReady && player.getPlayerState?.() === 0),
 };
 const now = () => media.time();
 
@@ -207,6 +210,7 @@ function renderSongList() {
 }
 
 function openSong(s) {
+  stopGame();
   song = s;
   selected = -1;
   lastActive = -2;
@@ -609,6 +613,8 @@ export function initPlayAlong() {
       media.playing() ? media.pause() : media.play();
     }
   });
+
+  initGame({ media, getSong: () => song, beforeStart: () => stopListening() });
 
   let currentId = null;
   try { currentId = localStorage.getItem("current-song"); } catch { /* ignore */ }
