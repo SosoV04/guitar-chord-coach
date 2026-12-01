@@ -19,6 +19,7 @@
       <button role="tab" data-view="quiz">Name it</button>
       <button role="tab" data-view="changes">Chord changes</button>
       <button role="tab" data-view="playalong">Play along</button>
+      <button role="tab" data-view="game">🎮 Play it</button>
     </nav>
   </header>
 
@@ -172,11 +173,18 @@
       </div>
 
       <div class="game-start" id="gm-launch">
-        <button class="primary big-btn" id="gm-open">🎮 Play it: you play, the app listens</button>
-        <span class="muted">Play the song on your guitar and score points for every chord and note you get right.</span>
+        <button class="secondary" id="gm-open">🎮 Play this song in the game</button>
+        <span class="muted">Once the whole song's chords are captured, play it on your guitar in the <b>Play it</b> tab and score points.</span>
       </div>
 
       <div class="game" id="gm" hidden>
+        <div class="game-ready" id="gm-ready" hidden>
+          <p id="gm-ready-text"></p>
+          <div class="row">
+            <button class="primary" id="gm-to-pa">🎧 Capture the chords in Play along</button>
+            <button class="secondary" id="gm-import">📄 Import a tab</button>
+          </div>
+        </div>
         <div class="game-top">
           <div class="pts"><span id="gm-score">0</span> <small>pts</small></div>
           <div class="stars" aria-label="Progress toward stars">
@@ -191,7 +199,7 @@
           <button class="primary" id="gm-go">▶ Start</button>
           <label class="check"><input type="checkbox" id="gm-wait"> Wait for me (pauses until you play it right)</label>
           <label class="check"><input type="checkbox" id="gm-sound"> Hear the video (use headphones)</label>
-          <button class="secondary" id="gm-close">Back to editing</button>
+          <button class="secondary" id="gm-close">✏️ Back to Play along</button>
         </div>
         <div class="lane" id="gm-lane"><canvas id="gm-canvas"></canvas><div class="lane-msg" id="gm-msg"></div></div>
         <div class="lane-key">Circles sit on the string to play, the number is the fret. Colours are fingers: <span class="f1">● index</span> <span class="f2">● middle</span> <span class="f3">● ring</span> <span class="f4">● pinky</span> <span class="f0">○ open string</span>. Arrows on top show when to strum or pick: ↓ down, ↑ up. A small h or p above a note means hammer-on or pull-off: don't pick it, just press (h) or lift (p) that finger.</div>
@@ -274,6 +282,7 @@
         </div>
         <div class="progress" id="pa-progress" hidden><div></div></div>
         <div class="status" id="pa-status" aria-live="polite"></div>
+        <div class="status" id="pa-coverage"></div>
       </div>
 
       <h2>Chord timeline</h2>

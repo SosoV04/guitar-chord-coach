@@ -1,6 +1,7 @@
 // "My songs" tab: every saved song (synced across your devices when signed in).
 // Tap Play to open it in Play along with the game ready to start.
 import { videoIds } from "./videostore.js";
+import { readiness } from "./readiness.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -38,16 +39,20 @@ async function render() {
       : local.has(s.id) ? "video on this device"
       : s.file.cloud ? "☁️ video downloads when you open it"
       : "video is on your other device";
+    const r = readiness(s);
+    const badge = r.state === "ready" ? `<span class="badge ok">✓ Ready to play</span>`
+      : r.state === "partial" ? `<span class="badge warn">⚠️ ${r.pct}% captured</span>`
+      : `<span class="badge warn">⚠️ Needs chords or a tab</span>`;
     const thumb = s.videoId ? `<img src="https://i.ytimg.com/vi/${encodeURIComponent(s.videoId)}/mqdefault.jpg" alt="" loading="lazy" onerror="this.remove()">` : `<span>${s.tab ? "📄" : "🎸"}</span>`;
     return `<div class="song-card" data-id="${esc(s.id)}">
       <div class="thumb">${thumb}</div>
       <div class="info">
         <b class="title-row">${esc(s.title || "Untitled song")} <button class="rename" data-act="rename" aria-label="Rename ${esc(s.title || "song")}" title="Rename">✏️</button></b>
-        <small>${kind} · ${what}</small>
+        <small>${kind} · ${what} ${badge}</small>
         <small class="muted">${video}${best[s.id] ? ` · best ${best[s.id]} pts` : ""}${s.updatedAt ? ` · ${when(s.updatedAt)}` : ""}</small>
       </div>
       <div class="actions">
-        <button class="primary" data-act="play">🎮 Play</button>
+        <button class="${r.state === "empty" ? "secondary" : "primary"}" data-act="play">🎮 Play</button>
         <button class="secondary" data-act="open">Open</button>
       </div>
     </div>`;
