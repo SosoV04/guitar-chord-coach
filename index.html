@@ -13,6 +13,7 @@
     <h1>🎸 Chord Coach</h1>
     <nav class="tabs" role="tablist">
       <button role="tab" data-view="library" aria-selected="true">Chords</button>
+      <button role="tab" data-view="neck">Fretboard</button>
       <button role="tab" data-view="drill">Flashcards</button>
       <button role="tab" data-view="quiz">Name it</button>
       <button role="tab" data-view="changes">Chord changes</button>
@@ -70,7 +71,48 @@
       <p class="muted center" id="chg-best"></p>
     </section>
 
-    <!-- Play along (step 2) -->
+    <!-- Fretboard: learn where the notes are -->
+    <section id="neck" class="view" hidden>
+      <p class="hint">This is your guitar's neck, as if it were lying flat in front of you with the headstock on the left. Each line is a string, each box is a fret. Tap anywhere to hear that note and see its name.</p>
+      <div class="row neck-tools">
+        <label>Note names
+          <select id="nk-labels">
+            <option value="all">All notes</option>
+            <option value="natural">Just A–G (no sharps)</option>
+            <option value="off">Hide (test yourself)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="nk-flip"> Low E string on top</label>
+      </div>
+      <div class="fb-scroll" id="nk-board"></div>
+      <p class="tapped" id="nk-tapped" aria-live="polite">Tap a fret.</p>
+
+      <h2>Show me every…</h2>
+      <div class="note-picker" id="nk-notes"></div>
+
+      <h2>Find the note</h2>
+      <div class="quiz-card">
+        <div class="quiz-ask" id="nk-ask"></div>
+        <div class="muted" id="nk-result" aria-live="polite"></div>
+        <div class="row center">
+          <button class="primary" id="nk-start">Start</button>
+          <span class="muted" id="nk-score"></span>
+        </div>
+      </div>
+
+      <details class="add-chords">
+        <summary>Shortcuts for remembering the notes</summary>
+        <ul class="tips">
+          <li>Moving up one fret moves up one note: A, A#, B, C, C#, D, D#, E, F, F#, G, G#, then back to A.</li>
+          <li>There's no sharp between <b>B and C</b> or between <b>E and F</b>. They're right next to each other.</li>
+          <li>The open strings, thickest to thinnest, are <b>E A D G B E</b>. "<b>E</b>ddie <b>A</b>te <b>D</b>ynamite, <b>G</b>ood <b>B</b>ye <b>E</b>ddie."</li>
+          <li>The 5th fret of a string is the same note as the next open string (the G string is the odd one: use its 4th fret).</li>
+          <li>Fret 12, the one with two dots, is the open string again, one octave higher. The pattern then repeats.</li>
+        </ul>
+      </details>
+    </section>
+
+    <!-- Play along -->
     <section id="playalong" class="view" hidden>
       <div class="row song-bar">
         <select id="pa-songs" aria-label="Your songs"></select>
@@ -78,15 +120,29 @@
         <button id="pa-delete" class="secondary" hidden>Delete song</button>
       </div>
 
-      <form id="pa-load" class="row">
-        <input id="pa-url" type="url" placeholder="Paste a YouTube link" aria-label="YouTube link" required>
-        <button class="primary">Load video</button>
-      </form>
+      <div class="source-card">
+        <label class="primary file-btn big">📁 Choose a video<input type="file" id="pa-file" accept="video/*,audio/*" hidden></label>
+        <span class="muted">or</span>
+        <form id="pa-load" class="row">
+          <input id="pa-url" type="url" placeholder="Paste a YouTube link" aria-label="YouTube link" required>
+          <button class="secondary">Load</button>
+        </form>
+        <details class="howto">
+          <summary>How do I get an Instagram video in here?</summary>
+          <ol>
+            <li><b>Save the video to your phone.</b> On the reel, tap the paper-plane (share) button. If you see <b>Download</b>, tap it. If not, use your phone's screen recorder while the reel plays (iPhone: swipe down from the top right and tap the record button; Android: swipe down twice and tap <b>Screen record</b>, with sound on). Trim the start and end in Photos if you like.</li>
+            <li><b>Open Chord Coach</b> on the same phone and go to <b>Play along</b>.</li>
+            <li>Tap <b>📁 Choose a video</b> and pick it from your photos or files.</li>
+          </ol>
+          <p>The app finds the chords by itself in a few seconds and lights up where to put your fingers as the video plays. The video stays on your phone, so next time just pick the song from the list at the top. On a computer it works the same way: save the video, then choose it.</p>
+        </details>
+      </div>
 
       <div class="pa-layout">
-        <div>
-          <div class="video-wrap"><div id="pa-player"></div>
-            <div class="video-empty" id="pa-empty">Paste a YouTube link above to start.</div>
+        <div class="pa-video">
+          <div class="video-wrap" id="pa-wrap"><div id="pa-player"></div>
+            <video id="pa-video" playsinline controls preload="metadata" hidden></video>
+            <div class="video-empty" id="pa-empty">Choose a video or paste a YouTube link to start.</div>
           </div>
           <div class="row">
             <label>Speed
@@ -98,6 +154,25 @@
             </label>
             <label>Song name <input id="pa-title" type="text" placeholder="Untitled song"></label>
           </div>
+        </div>
+
+        <div class="pa-neck">
+          <div class="neck-head">
+            <strong id="pa-neck-title">Where to put your fingers</strong>
+            <div class="neck-opts">
+              <label>Note names
+                <select id="pa-labels">
+                  <option value="off">Off</option>
+                  <option value="natural">A–G only</option>
+                  <option value="all">All</option>
+                </select>
+              </label>
+              <label class="check"><input type="checkbox" id="pa-flip"> Low E on top</label>
+            </div>
+          </div>
+          <div class="fb-scroll" id="pa-board"></div>
+          <div class="legend"><span class="key now"></span> play now <span class="key ghost"></span> coming next <span class="key x">✕</span> don't play that string · numbers are fingers (1 index, 2 middle, 3 ring, 4 pinky)</div>
+          <ul class="howto-play" id="pa-steps"></ul>
         </div>
 
         <div class="now-next">
@@ -116,13 +191,14 @@
 
       <div class="detect-card" id="pa-detect">
         <strong>Get the chords automatically</strong>
-        <p class="hint" id="pa-detect-help">Press the button below. In the box that pops up, choose <b>this tab</b> and switch on <b>Also share tab audio</b>. Then play the video. Chords appear as the song plays and are saved, so next time they show up right on cue.</p>
+        <p class="hint" id="pa-detect-help"></p>
         <div class="row">
           <button class="primary" id="pa-listen">🎧 Listen &amp; detect chords</button>
           <button class="secondary" id="pa-mic">Use microphone instead</button>
           <button class="secondary" id="pa-stop" hidden>Stop listening</button>
           <button class="secondary" id="pa-clear">Clear chords</button>
         </div>
+        <div class="progress" id="pa-progress" hidden><div></div></div>
         <div class="status" id="pa-status" aria-live="polite"></div>
       </div>
 
@@ -136,8 +212,10 @@
       </div>
 
       <details class="add-chords" id="pa-add">
-        <summary>Fix chords by hand</summary>
+        <summary>Fix chords or add single notes by hand</summary>
         <p class="hint">Detection gets most chords right but not all. Tap a chord in the timeline to select it, then move or remove it. To add one, play the video and tap a chord below at the moment it changes.</p>
+        <p class="hint">For riffs and single notes: switch this on, then tap the string and fret on the neck above at the moment the video plays it.</p>
+        <label class="check tap-mode"><input type="checkbox" id="pa-tapnotes"> Tapping the neck adds a note at the current time</label>
         <div class="palette" id="pa-palette"></div>
         <form class="row" id="pa-custom">
           <input id="pa-custom-name" type="text" placeholder="Other chord, e.g. F#m" aria-label="Other chord name" maxlength="10">
@@ -148,6 +226,7 @@
 
       <details class="add-chords">
         <summary>Backup</summary>
+        <p class="hint">Saves your songs and chords. Uploaded videos stay on this device and aren't in the backup.</p>
         <div class="row">
           <button class="secondary" id="pa-export">Download my songs</button>
           <label class="secondary file-btn">Restore from file<input type="file" id="pa-import" accept="application/json" hidden></label>
