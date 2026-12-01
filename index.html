@@ -135,6 +135,21 @@
           <input id="pa-url" type="url" placeholder="Paste a YouTube link" aria-label="YouTube link" required>
           <button class="secondary">Load</button>
         </form>
+        <div class="tab-import">
+          <label class="secondary file-btn">📄 Import a tab<input type="file" id="pa-tabfile" accept=".musicxml,.xml,.txt,.json,text/plain,application/xml,application/json" hidden></label>
+          <details class="howto paste">
+            <summary>Paste a text tab</summary>
+            <p class="hint">Copy the tab from a website (the six lines starting with e|, B|, G|, D|, A|, E|) and paste it here.</p>
+            <textarea id="pa-tabtext" rows="8" spellcheck="false" placeholder="e|-----------------|&#10;B|-----------------|&#10;G|-----4---4h6p4---|&#10;D|---6---6---------|&#10;A|-6---------------|&#10;E|-----------------|"></textarea>
+            <button class="secondary" id="pa-tabpaste">Use this tab</button>
+          </details>
+          <details class="howto paste">
+            <summary>Which tab files work?</summary>
+            <p><b>Best:</b> a <b>MusicXML</b> file (.musicxml or .xml). Guitar Pro, MuseScore, TuxGuitar and Songsterr can all export one ("Export → MusicXML"). It has the exact rhythm, hammer-ons and pull-offs.</p>
+            <p><b>Also works:</b> plain text tabs copied from a website. Text tabs don't say exactly how long each note is, so after importing, adjust the tempo to line it up with the video.</p>
+            <p>A picture or PDF of sheet music can't be read reliably yet. Send it to me in the project and I'll turn it into a file you can import.</p>
+          </details>
+        </div>
         <details class="howto">
           <summary>How do I get an Instagram video in here?</summary>
           <ol>
@@ -153,19 +168,37 @@
 
       <div class="game" id="gm" hidden>
         <div class="game-top">
-          <div class="score-box"><div class="label">Score</div><div class="score" id="gm-score">0</div></div>
-          <div class="score-box"><div class="label">Streak</div><div class="score" id="gm-streak">0</div></div>
-          <div class="score-box"><div class="label">Best</div><div class="score muted" id="gm-best">–</div></div>
-          <div class="hear"><div class="label">I hear</div><div class="hear-name" id="gm-hear">–</div><div class="meter"><div id="gm-level"></div></div></div>
+          <div class="pts"><span id="gm-score">0</span> <small>pts</small></div>
+          <div class="stars" aria-label="Progress toward stars">
+            <div class="stars-fill" id="gm-fill"></div>
+            <span class="star" style="left:50%">★</span><span class="star" style="left:75%">★</span><span class="star" style="left:92%">★</span>
+          </div>
+          <div class="mini"><span class="label">Streak</span> <b id="gm-streak">0</b></div>
+          <div class="mini"><span class="label">Best</span> <b id="gm-best">–</b></div>
+          <div class="mini hear"><span class="label">I hear</span> <b id="gm-hear">–</b><div class="meter"><div id="gm-level"></div></div></div>
         </div>
-        <div class="lane" id="gm-lane"><div class="hitline"></div><div class="cues" id="gm-cues"></div><div class="lane-msg" id="gm-msg"></div></div>
         <div class="row game-controls">
           <button class="primary" id="gm-go">▶ Start</button>
           <label class="check"><input type="checkbox" id="gm-wait"> Wait for me (pauses until you play it right)</label>
           <label class="check"><input type="checkbox" id="gm-sound"> Hear the video (use headphones)</label>
           <button class="secondary" id="gm-close">Back to editing</button>
         </div>
+        <div class="lane" id="gm-lane"><canvas id="gm-canvas"></canvas><div class="lane-msg" id="gm-msg"></div></div>
+        <div class="lane-key">Circles sit on the string to play, the number is the fret. Colours are fingers: <span class="f1">● index</span> <span class="f2">● middle</span> <span class="f3">● ring</span> <span class="f4">● pinky</span> <span class="f0">○ open string</span>. Arrows on top show when to strum or pick: ↓ down, ↑ up. A small h or p above a note means hammer-on or pull-off: don't pick it, just press (h) or lift (p) that finger.</div>
         <div class="results" id="gm-results" hidden></div>
+      </div>
+
+      <div class="tab-sync" id="pa-tabsync" hidden>
+        <strong>Line the tab up with the video</strong>
+        <p class="hint">Play the video and pause right where the first note of the riff is played, then press <b>Start the tab here</b>. If the tab gets ahead of or behind the video later on, change the tempo.</p>
+        <div class="row">
+          <button class="primary" id="ts-now">⏱ Start the tab here</button>
+          <button class="secondary" data-shift="-0.1">◀ 0.1s</button>
+          <button class="secondary" data-shift="0.1">0.1s ▶</button>
+          <label>Tempo <input type="number" id="ts-bpm" min="20" max="300" step="1" inputmode="numeric"> bpm</label>
+          <span class="muted" id="ts-info"></span>
+          <button class="secondary" id="ts-remove">Remove tab</button>
+        </div>
       </div>
 
       <div class="pa-layout">
@@ -174,6 +207,7 @@
             <video id="pa-video" playsinline controls preload="metadata" hidden></video>
             <div class="video-empty" id="pa-empty">Choose a video or paste a YouTube link to start.</div>
           </div>
+          <div class="video-note" id="pa-video-status" aria-live="polite"></div>
           <div class="row">
             <label>Speed
               <select id="pa-speed">

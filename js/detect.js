@@ -107,6 +107,14 @@ export function hearsChord(frame, target) {
   return mine >= 0.66 && mine >= best - 0.04;
 }
 
+// The few strongest notes right now (pitch classes), for riffs where notes ring into each other.
+export function strongNotes(frame, k = 2, minShare = 0.15) {
+  if (frame.energy < 1e-7) return [];
+  const total = frame.chroma.reduce((a, b) => a + b, 0) || 1;
+  return frame.chroma.map((v, pc) => ({ pc, share: v / total }))
+    .sort((a, b) => b.share - a.share).slice(0, k).filter((n) => n.share >= minShare).map((n) => n.pc);
+}
+
 // Strongest note being played (pitch class 0-11), or null if nothing clear.
 export function loudestNote(frame) {
   if (frame.energy < 1e-7) return null;
@@ -230,7 +238,47 @@ async function decodeAudio(file) {
   return ctx.decodeAudioData(data);
 }
 
-// onProgress(fraction 0-1). Returns [{ t, name }] chord changes.
+// Strum / pick moments: sudden jumps in loudness across the spectrum ("spectral flux").
+// Returns [{ t, up }] where up = true for a strum that falls between two beats (likely an upstroke).
+function findStrums(mono, sr) {
+  const N = 1024, hop = 512;
+  const re = new Float32Array(N), im = new Float32Array(N);
+  const win = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const maxBin = Math.min(N / 2, Math.round((5000 / sr) * N));
+  let prev = new Float32Array(maxBin);
+  const flux = [];
+  for (let start = 0; start + N <= mono.length; start += hop) {
+    for (let i = 0; i < N; i++) { re[i] = mono[start + i] * win[i]; im[i] = 0; }
+    fft(re, im);
+    const mag = new Float32Array(maxBin);
+    let f = 0;
+    for (let k = 1; k < maxBin; k++) {
+      mag[k] = Math.log1p(100 * Math.hypot(re[k], im[k]));
+      f += Math.max(0, mag[k] - prev[k]);
+    }
+    prev = mag;
+    flux.push(f);
+  }
+  const dt = hop / sr;
+  const W = Math.round(0.5 / dt);
+  const peaks = [];
+  const loud = [...flux].sort((a, b) => a - b)[Math.floor(flux.length * 0.95)] || 1;
+  for (let i = 1; i < flux.length - 1; i++) {
+    if (flux[i] < flux[i - 1] || flux[i] < flux[i + 1]) continue;
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - W); j < Math.min(flux.length, i + W); j++) { sum += flux[j]; n++; }
+    if (flux[i] < (sum / n) * 1.6 || flux[i] < loud * 0.25) continue;
+    const t = (i * hop + N / 2) / sr;
+    if (peaks.length && t - peaks[peaks.length - 1] < 0.12) continue;
+    peaks.push(t);
+  }
+  // guess up-strokes: a strum that comes much sooner than the usual gap is probably on the "and"
+  const gaps = peaks.slice(1).map((t, i) => t - peaks[i]).sort((a, b) => a - b);
+  const usual = gaps[Math.floor(gaps.length / 2)] ?? 1;
+  return peaks.map((t, i) => ({ t: Math.round(t * 100) / 100, up: i > 0 && t - peaks[i - 1] < usual * 0.62 }));
+}
+
+// onProgress(fraction 0-1). Returns { chords: [{ t, name }], strums: [{ t, up }] }.
 export async function analyzeAudioFile(file, onProgress = () => {}) {
   const audio = await decodeAudio(file);
   const sr = audio.sampleRate;
@@ -270,7 +318,9 @@ export async function analyzeAudioFile(file, onProgress = () => {}) {
   onProgress(1);
   // drop blips: a "chord" that lasts under a second is almost always the moment between two chords
   const steady = out.filter((c, i) => !out[i + 1] || out[i + 1].t - c.t >= 1);
-  return steady.filter((c, i) => i === 0 || c.name !== steady[i - 1].name);
+  const chords = steady.filter((c, i) => i === 0 || c.name !== steady[i - 1].name);
+  await new Promise((r) => setTimeout(r, 0));
+  return { chords, strums: findStrums(mono, sr) };
 }
 
 // Ask the browser for this tab's audio (Chrome/Edge) or fall back to the microphone.

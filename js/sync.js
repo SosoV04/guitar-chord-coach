@@ -15,6 +15,31 @@ let channel = null;
 const timers = {};
 
 export const syncEnabled = () => !!(SUPABASE_URL && SUPABASE_ANON_KEY);
+export const signedIn = () => !!user;
+
+// ---------- videos (Supabase Storage, private bucket "videos", one folder per person) ----------
+export const VIDEO_LIMIT = 50 * 1024 * 1024; // the free plan's largest upload
+const videoPath = (songId) => `${user.id}/${songId}`;
+
+// returns "ok", "too-big", "signed-out" or an error message
+export async function uploadVideo(songId, blob) {
+  if (!user) return "signed-out";
+  if (blob.size > VIDEO_LIMIT) return "too-big";
+  const { error } = await sb.storage.from("videos").upload(videoPath(songId), blob, {
+    upsert: true, contentType: blob.type || "video/mp4",
+  });
+  return error ? error.message : "ok";
+}
+
+export async function downloadVideo(songId) {
+  if (!user) return null;
+  const { data, error } = await sb.storage.from("videos").download(videoPath(songId));
+  return error ? null : data;
+}
+
+export function removeVideo(songId) {
+  if (user) sb.storage.from("videos").remove([videoPath(songId)]);
+}
 
 // ---------- writing ----------
 async function write(data) {
@@ -78,6 +103,7 @@ async function startSync() {
       data?.forEach((row) => mergeRemote(row.data));
     });
   status(`Synced as ${user.email}`);
+  local.signedIn?.();
 }
 
 // ---------- signing in ----------

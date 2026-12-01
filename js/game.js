@@ -1,22 +1,30 @@
-// "Play it" game: the song's chords and notes scroll toward a line, you play them on your guitar,
-// and the microphone checks whether you got each one right and on time.
-import { getMicAudio, chromaFromSpectrum, matchChord, hearsChord, loudestNote } from "./detect.js";
-import { NOTE_NAMES, OPEN_MIDI, STRING_LONG } from "./fretboard.js";
+// "Play it" game: the song scrolls past as guitar tab (six string lanes, fret numbers on the
+// strings, coloured by finger, strum arrows on top). You play along on your guitar and the
+// microphone checks whether you got each chord or note right and on time.
+import { getMicAudio, chromaFromSpectrum, matchChord, hearsChord, loudestNote, strongNotes } from "./detect.js";
+import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
+import { findChord } from "./chords.js";
 
 const $ = (id) => document.getElementById(id);
-const PPS = 150;          // pixels per second the cues move
-const HIT_X = 90;         // where the "now" line sits in the lane
+const PPS = 170;          // pixels per second the tab moves
 const EARLY = 0.35;       // you can play a cue this many seconds before its time
 const PERFECT = 0.25;     // within this many seconds = Perfect
 const LATENCY = 0.17;     // the analyser looks ~0.35s back; a sound is heard about half that late
+const STARS = [0.5, 0.75, 0.92];
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// finger colours (0 = open string)
+const FINGER = ["#d9d4cc", "#4aa8ff", "#5fd37a", "#ffd23f", "#ff7ab8"];
+const HIT = "#5fd37a", MISS = "#ff6b6b";
 
 let api;           // { media, getSong, beforeStart }
 let mic = null;    // { stream, ctx, analyser, buf, timer }
 let run = null;    // the game in progress
+let view = null;   // cues/strums shown on the tab (also before you press Start)
 let frameLevel = 0;
+let open = false;
+let pop = null;    // { text, color, at } feedback bubble
 
 // ---------- microphone ----------
 async function openMic() {
@@ -42,26 +50,55 @@ function closeMic() {
 }
 
 // ---------- cues ----------
-const pcOfNote = (cue) => (OPEN_MIDI[cue.note.s] + cue.note.f) % 12;
-const matches = (cue, frame) => (cue.note ? loudestNote(frame) === pcOfNote(cue) : hearsChord(frame, cue.name));
+const matches = (cue, frame) => (cue.notes ? strongNotes(frame).some((pc) => cue.pcs.has(pc)) : hearsChord(frame, cue.name));
 
-function buildCues(song) {
-  const list = song.chords.map((c) => ({ ...c, status: "pending" }));
-  list.forEach((c, i) => {
-    const next = list[i + 1];
-    const room = next ? next.t - c.t : 2;
-    c.deadline = c.t + Math.max(0.4, Math.min(1.2, room - 0.05));
+function buildView(song) {
+  const entries = [...song.chords].sort((x, y) => x.t - y.t);
+  const cues = [];
+  for (const c of entries) {
+    if (c.note) {
+      const last = cues[cues.length - 1];
+      const dot = { s: c.note.s, f: c.note.f, t: c.t, tech: c.tech };
+      // fast single notes (riffs) are checked a beat at a time, not one by one
+      if (last?.notes && c.t - last.t < 0.45) { last.dots.push(dot); last.names.add(c.name); continue; }
+      cues.push({ t: c.t, notes: true, name: c.name, names: new Set([c.name]), dots: [dot], status: "pending" });
+    } else {
+      const shape = findChord(c.name);
+      cues.push({
+        ...c, status: "pending",
+        dots: shape ? shape.frets.map((f, s) => ({ s, f, t: c.t, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [],
+      });
+    }
+  }
+  for (const c of cues) {
+    if (!c.notes) continue;
+    c.pcs = new Set(c.dots.map((d) => (OPEN_MIDI[d.s] + d.f) % 12));
+    c.name = [...c.names].join(" ");
+    // one finger per fret, starting from the lowest fretted note around here
+    const fretted = c.dots.filter((d) => d.f > 0).map((d) => d.f);
+    const pos = fretted.length ? Math.min(...fretted) : 1;
+    c.dots.forEach((d) => { d.finger = d.f === 0 ? 0 : Math.max(1, Math.min(4, d.f - pos + 1)); });
+  }
+  cues.forEach((c, i) => {
+    const next = cues[i + 1];
+    const lastDot = Math.max(...c.dots.map((d) => d.t), c.t);
+    c.end = next ? next.t : lastDot + 2;
+    c.deadline = Math.max(c.t + 0.4, Math.min(next ? next.t + 0.1 : Infinity, lastDot + (c.notes ? 0.6 : 1.2)));
   });
-  return list;
-}
-
-function renderCues() {
-  $("gm-cues").innerHTML = run.cues.map((c, i) => `
-    <div class="cue${c.note ? " note" : ""}" data-i="${i}">
-      <b>${c.note ? "♪ " : ""}${esc(c.name)}</b>
-      ${c.note ? `<small>${STRING_LONG[c.note.s]} · ${c.note.f ? `fret ${c.note.f}` : "open"}</small>` : ""}
-    </div>`).join("");
-  run.els = [...$("gm-cues").children];
+  // every dot in time order, so each can draw a line to the next one
+  const dots = cues.flatMap((c) => c.dots.map((d) => Object.assign(d, { cue: c }))).sort((x, y) => x.t - y.t);
+  dots.forEach((d, i) => { d.next = dots.slice(i + 1).find((n) => n.t > d.t + 0.01)?.t ?? d.t + 1.5; });
+  // speed: spread fast notes out so their circles don't overlap
+  const gaps = dots.slice(1).map((d, i) => d.t - dots[i].t).filter((g) => g > 0.02).sort((x, y) => x - y);
+  const small = gaps[Math.floor(gaps.length * 0.1)] ?? 1;
+  const pps = Math.max(170, Math.min(520, 34 / small));
+  // strum arrows: picks from a tab, detected strums, or one down-strum per chord
+  const strums = song.tab
+    ? dots.filter((d) => !d.tech && d.cue.notes).map((d) => ({ t: d.t, up: false, pick: true }))
+      .concat(cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false })))
+    : song.strums?.length ? song.strums : cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false }));
+  const labels = song.tab ? (song.tab.chords ?? []).map((c) => ({ t: song.tab.offset + (c.beat * 60) / song.tab.bpm, name: c.name })) : [];
+  return { cues, dots, strums, labels, pps };
 }
 
 // ---------- listening, ~16 times a second ----------
@@ -69,17 +106,15 @@ function listen() {
   mic.analyser.getFloatFrequencyData(mic.buf);
   const frame = chromaFromSpectrum(mic.buf, mic.ctx.sampleRate, mic.analyser.fftSize);
   frameLevel = Math.max(0, Math.min(1, (Math.log10(frame.energy + 1e-12) + 9) / 6));
-
   const chord = matchChord(frame);
   const pc = loudestNote(frame);
   $("gm-hear").textContent = chord ? chord.name : pc !== null ? NOTE_NAMES[pc] : "–";
 
   if (!run || run.countdown || run.done) return;
   const now = api.media.time();
-  const cue = run.cues.find((c) => c.status === "pending");
+  const cue = view.cues.find((c) => c.status === "pending");
   if (!cue) return;
   if (now < cue.t - EARLY && !run.waiting) { run.streakFrames = 0; return; }
-
   if (matches(cue, frame)) {
     if (!run.streakFrames) run.firstHeard = now;
     run.streakFrames = (run.streakFrames ?? 0) + 1;
@@ -90,69 +125,193 @@ function listen() {
 }
 
 function multiplier() { return Math.min(4, 1 + Math.floor(run.streak / 5)); }
-
-function flash(text, cls) {
-  const m = $("gm-msg");
-  m.textContent = text;
-  m.className = `lane-msg show ${cls}`;
-  clearTimeout(flash.t);
-  flash.t = setTimeout(() => { m.className = "lane-msg"; }, 700);
-}
+function feedback(text, color) { pop = { text, color, at: performance.now() }; }
 
 function hit(cue, when) {
   run.streakFrames = 0;
   const off = when - cue.t;
   const perfect = run.waitMode || Math.abs(off) <= PERFECT;
   cue.status = perfect ? "perfect" : "good";
+  cue.at = performance.now();
   run.streak++;
   run.best = Math.max(run.best, run.streak);
   run.score += (perfect ? 100 : 60) * multiplier();
   run[cue.status]++;
-  flash(perfect ? (run.waitMode ? "Yes!" : "Perfect!") : off < 0 ? "Good (a bit early)" : "Good (a bit late)", cue.status);
-  if (run.waiting) { run.waiting = false; api.media.play(); }
+  feedback(perfect ? (run.waitMode ? "Yes!" : "Perfect!") : off < 0 ? "Good, a bit early" : "Good, a bit late", perfect ? HIT : "#4aa8ff");
+  if (run.waiting) { run.waiting = false; message(""); api.media.play(); }
   updateScore();
 }
 
 function miss(cue) {
   cue.status = "miss";
+  cue.at = performance.now();
   run.miss++;
   run.streak = 0;
-  flash("Missed", "miss");
+  feedback("Missed", MISS);
   updateScore();
+}
+
+function progress() {
+  const total = view.cues.length || 1;
+  return (run.perfect + run.good * 0.6) / total;
 }
 
 function updateScore() {
   $("gm-score").textContent = run.score;
   $("gm-streak").textContent = run.streak >= 5 ? `${run.streak} ×${multiplier()}` : run.streak;
+  const p = progress();
+  $("gm-fill").style.width = `${Math.min(100, p * 100)}%`;
+  document.querySelectorAll("#gm .star").forEach((el, i) => el.classList.toggle("on", p >= STARS[i]));
+}
+
+function message(text, cls = "info") {
+  const m = $("gm-msg");
+  m.textContent = text;
+  m.className = text ? `lane-msg show ${cls}` : "lane-msg";
+}
+
+// ---------- drawing the tab ----------
+function draw() {
+  const canvas = $("gm-canvas");
+  const lane = $("gm-lane");
+  const dpr = window.devicePixelRatio || 1;
+  const W = lane.clientWidth, H = lane.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+  }
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+
+  const top = 58, gap = (H - top - 18) / 5;
+  const y = (s) => top + (5 - s) * gap; // high e on top, like tab
+  const hitX = Math.max(70, W * 0.2);
+  const now = api.media.time();
+  const pps = view?.pps ?? PPS;
+  const xAt = (t) => hitX + (t - now) * pps;
+  const R = Math.min(15, gap * 0.46);
+
+  // strings
+  for (let s = 0; s < 6; s++) {
+    g.strokeStyle = "rgba(255,255,255,.28)";
+    g.lineWidth = 1 + (5 - s) * 0.35;
+    g.beginPath(); g.moveTo(0, y(s)); g.lineTo(W, y(s)); g.stroke();
+  }
+  // beat-ish grid from strums, faint
+  // strum arrows along the top
+  g.textAlign = "center"; g.textBaseline = "middle";
+  for (const st of view?.strums ?? []) {
+    const x = xAt(st.t);
+    if (x < -20 || x > W + 20) continue;
+    const passed = st.t < now;
+    g.fillStyle = passed ? "rgba(255,255,255,.3)" : "#fff";
+    g.font = st.pick ? "700 13px system-ui, sans-serif" : "700 18px system-ui, sans-serif";
+    g.fillText(st.up ? "↑" : "↓", x, 14);
+    g.strokeStyle = "rgba(255,255,255,.08)";
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, 26); g.lineTo(x, H - 10); g.stroke();
+  }
+
+  // chord names from an imported tab
+  g.font = "800 15px system-ui, sans-serif"; g.fillStyle = "#fff";
+  for (const l of view?.labels ?? []) {
+    const x = xAt(l.t);
+    if (x > -40 && x < W + 40) { g.textAlign = "left"; g.fillText(l.name, x - 6, 36); g.textAlign = "center"; }
+  }
+
+  const colour = (d) => (d.finger > 0 ? FINGER[d.finger] : d.finger === 0 ? FINGER[0] : "#ffffff");
+  const style = (c) => ({ faded: c.status === "miss", ring: c.status === "pending" ? null : c.status === "miss" ? MISS : HIT });
+  const visible = (view?.dots ?? []).filter((d) => xAt(d.next) > -R && xAt(d.t) < W + R);
+
+  // lines along the string until the next note
+  for (const d of visible) {
+    const x = xAt(d.t), xe = Math.min(xAt(d.next) - R - 3, x + pps * 2.5);
+    if (xe <= x + R) continue;
+    g.globalAlpha = style(d.cue).faded ? 0.3 : 0.7;
+    g.strokeStyle = colour(d); g.lineWidth = 4;
+    g.beginPath(); g.moveTo(x + R, y(d.s)); g.lineTo(xe, y(d.s)); g.stroke();
+  }
+  g.globalAlpha = 1;
+  // chord brackets + names
+  for (const c of view?.cues ?? []) {
+    if (c.notes) continue;
+    const x = xAt(c.t);
+    if (x < -R || x > W + R) continue;
+    g.globalAlpha = style(c).faded ? 0.45 : 1;
+    if (c.dots.length > 1) {
+      const ys = c.dots.map((d) => y(d.s));
+      g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(x, Math.min(...ys)); g.lineTo(x, Math.max(...ys)); g.stroke();
+    }
+    g.fillStyle = "#fff"; g.font = "800 15px system-ui, sans-serif";
+    g.fillText(c.name, x, 36);
+  }
+  // the dots
+  for (const d of visible) {
+    const x = xAt(d.t);
+    if (x < -R || x > W + R) continue;
+    const { faded, ring } = style(d.cue);
+    g.globalAlpha = faded ? 0.45 : 1;
+    const col = colour(d);
+    g.beginPath(); g.arc(x, y(d.s), R, 0, Math.PI * 2);
+    g.fillStyle = "#1c1a17"; g.fill();
+    g.lineWidth = 3; g.strokeStyle = ring ?? col; g.stroke();
+    g.fillStyle = ring ?? col;
+    g.font = `800 ${Math.round(R * 1.05)}px system-ui, sans-serif`;
+    g.fillText(String(d.f), x, y(d.s) + 1);
+    if (d.tech) { // h = hammer-on, p = pull-off, s = slide, b = bend: don't pick this one
+      g.fillStyle = "#fff"; g.font = "700 11px system-ui, sans-serif";
+      g.fillText(d.tech, x, y(d.s) - R - 6);
+    }
+  }
+  g.globalAlpha = 1;
+
+  // playhead + string names
+  const grad = g.createLinearGradient(hitX - 14, 0, hitX + 14, 0);
+  grad.addColorStop(0, "rgba(231,130,63,0)"); grad.addColorStop(0.5, "rgba(231,130,63,.35)"); grad.addColorStop(1, "rgba(231,130,63,0)");
+  g.fillStyle = grad; g.fillRect(hitX - 14, top - gap / 2, 28, gap * 6);
+  g.fillStyle = "#e7823f"; g.fillRect(hitX - 1.5, top - gap / 2, 3, gap * 6);
+  g.fillStyle = "#1c1a17"; g.fillRect(0, top - gap / 2, 34, gap * 6);
+  for (let s = 0; s < 6; s++) {
+    g.beginPath(); g.arc(18, y(s), 11, 0, Math.PI * 2);
+    g.fillStyle = "#26231f"; g.fill();
+    g.strokeStyle = "rgba(255,255,255,.6)"; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = "#fff"; g.font = "700 12px system-ui, sans-serif";
+    g.fillText(STRING_SHORT[s], 18, y(s) + 1);
+  }
+
+  // feedback bubble
+  if (pop) {
+    const age = (performance.now() - pop.at) / 900;
+    if (age > 1) pop = null;
+    else {
+      g.globalAlpha = 1 - age;
+      g.fillStyle = pop.color; g.font = "800 20px system-ui, sans-serif"; g.textAlign = "left";
+      g.fillText(pop.text, hitX + 14, top - 10 - age * 14 + gap * 2.5);
+      g.globalAlpha = 1; g.textAlign = "center";
+    }
+  }
+  $("gm-level").style.width = `${Math.round(frameLevel * 100)}%`;
 }
 
 // ---------- the game loop ----------
 function frame() {
-  if (!run || run.done) return;
-  const now = api.media.time();
-  const laneW = $("gm-lane").clientWidth;
-  run.cues.forEach((c, i) => {
-    const x = HIT_X + (c.t - now) * PPS;
-    const el = run.els[i];
-    el.style.transform = `translateX(${x}px)`;
-    el.hidden = x > laneW + 40 || x < -200;
-    el.className = `cue${c.note ? " note" : ""} ${c.status}`;
-  });
-  $("gm-level").style.width = `${Math.round(frameLevel * 100)}%`;
-
-  if (!run.countdown) {
-    const cue = run.cues.find((c) => c.status === "pending");
+  if (!open) return;
+  if (!view) view = buildView(api.getSong());
+  draw();
+  if (run && !run.done && !run.countdown) {
+    const now = api.media.time();
+    const cue = view.cues.find((c) => c.status === "pending");
     if (cue && run.waitMode && now >= cue.t && !run.waiting) {
       run.waiting = true;
       api.media.pause();
-      $("gm-msg").textContent = `Play ${cue.name} to keep going`;
-      $("gm-msg").className = "lane-msg show wait";
+      message(`Play ${cue.notes ? `${cue.name} (${[...new Set(cue.dots.map((d) => `${STRING_SHORT[d.s]} string fret ${d.f}`))].slice(0, 3).join(", ")})` : cue.name} to keep going`, "wait");
     } else if (cue && !run.waitMode && now > cue.deadline) {
       miss(cue);
     }
-    const last = run.cues[run.cues.length - 1];
-    if (!cue && (now > last.t + 1.5 || api.media.ended())) finish();
-    else if (!cue && !api.media.playing()) finish();
+    const last = view.cues[view.cues.length - 1];
+    if (!cue && (now > last.t + 1.5 || api.media.ended() || !api.media.playing())) finish();
   }
   requestAnimationFrame(frame);
 }
@@ -160,30 +319,29 @@ function frame() {
 function finish() {
   run.done = true;
   api.media.pause();
-  const total = run.cues.length;
+  const total = view.cues.length;
   const right = run.perfect + run.good;
   const bests = load("game-best", {});
   const id = api.getSong().id;
   let record = "";
-  if (!run.waitMode) {
-    if (run.score > (bests[id] ?? 0)) { bests[id] = run.score; save("game-best", bests); record = " 🏆 New best!"; }
-  }
+  if (!run.waitMode && run.score > (bests[id] ?? 0)) { bests[id] = run.score; save("game-best", bests); record = " 🏆 New best!"; }
   $("gm-best").textContent = bests[id] ?? "–";
-  const pct = Math.round((right / total) * 100);
+  const p = progress();
+  const stars = STARS.filter((s) => p >= s).length;
   $("gm-results").hidden = false;
   $("gm-results").innerHTML = `
-    <div class="big-score">${run.score}${record}</div>
-    <p>You got <b>${right} of ${total}</b> (${pct}%) · ${run.perfect} perfect · ${run.good} good · ${run.miss} missed · longest streak ${run.best}</p>
-    <p class="muted">${pct >= 90 ? "Brilliant. Try it at a faster speed!" : pct >= 60 ? "Nice! Play it again to beat your score." : "Keep going. Try a slower speed or switch on “Wait for me”."}</p>`;
+    <div class="big-score">${"★".repeat(stars)}${"☆".repeat(3 - stars)} ${run.score} pts${record}</div>
+    <p>You got <b>${right} of ${total}</b> · ${run.perfect} perfect · ${run.good} good · ${run.miss} missed · longest streak ${run.best}</p>
+    <p class="muted">${stars === 3 ? "Brilliant. Try it at a faster speed!" : stars >= 1 ? "Nice! Play it again to earn another star." : "Keep going. Try 0.5× speed or switch on “Wait for me”."}</p>`;
   $("gm-go").textContent = "▶ Play again";
   $("gm-go").disabled = false;
-  $("gm-msg").className = "lane-msg";
+  message("");
 }
 
 async function start() {
   const song = api.getSong();
-  if (!song.chords.length) { flash("This song has no chords yet. Find or add some first.", "miss"); return; }
-  if (!api.media.ready()) { flash("Choose a video first.", "miss"); return; }
+  if (!song.chords.length) { message("This song has no chords yet. Find or add some first.", "miss"); return; }
+  if (!api.media.ready()) { message("Choose a video first.", "miss"); return; }
   api.beforeStart();
   $("gm-go").disabled = true;
   $("gm-go").textContent = "Playing…";
@@ -192,30 +350,24 @@ async function start() {
   } catch (err) {
     $("gm-go").disabled = false;
     $("gm-go").textContent = "▶ Start";
-    $("gm-msg").textContent = err.name === "NotAllowedError"
+    message(err.name === "NotAllowedError"
       ? "I need the microphone to hear your guitar. Allow it in your browser's settings and try again."
-      : `Couldn't open the microphone (${err.message}).`;
-    $("gm-msg").className = "lane-msg show miss";
+      : `Couldn't open the microphone (${err.message}).`, "miss");
     return;
   }
   api.media.mute(!$("gm-sound").checked);
-  run = {
-    cues: buildCues(song), score: 0, streak: 0, best: 0, perfect: 0, good: 0, miss: 0,
-    waitMode: $("gm-wait").checked, countdown: true, done: false, waiting: false,
-  };
-  renderCues();
+  view = buildView(song);
+  run = { score: 0, streak: 0, best: 0, perfect: 0, good: 0, miss: 0, waitMode: $("gm-wait").checked, countdown: true, done: false, waiting: false };
   updateScore();
   $("gm-results").hidden = true;
   api.media.pause();
-  api.media.seek(Math.max(0, run.cues[0].t - 3));
-  requestAnimationFrame(frame);
+  api.media.seek(Math.max(0, view.cues[0].t - 3));
   for (const n of ["3", "2", "1"]) {
-    $("gm-msg").textContent = n;
-    $("gm-msg").className = "lane-msg show count";
+    message(n, "count");
     await new Promise((r) => setTimeout(r, 700));
     if (!run || run.done) return;
   }
-  $("gm-msg").className = "lane-msg";
+  message("");
   run.countdown = false;
   api.media.play();
 }
@@ -225,6 +377,14 @@ function stop() {
   api.media.pause();
   api.media.mute(false);
   closeMic();
+}
+
+function close() {
+  stop();
+  open = false;
+  document.getElementById("playalong").classList.remove("gaming");
+  $("gm").hidden = true;
+  $("gm-launch").hidden = false;
 }
 
 export function initGame(opts) {
@@ -239,28 +399,27 @@ export function initGame(opts) {
     $("gm-launch").hidden = true;
     $("gm-best").textContent = load("game-best", {})[api.getSong().id] ?? "–";
     $("gm-results").hidden = true;
-    $("gm-cues").innerHTML = "";
     $("gm-score").textContent = "0";
     $("gm-streak").textContent = "0";
+    $("gm-fill").style.width = "0";
+    document.querySelectorAll("#gm .star").forEach((el) => el.classList.remove("on"));
     $("gm-go").textContent = "▶ Start";
-    $("gm-msg").textContent = "Press Start, then play along on your guitar. Your phone or computer will listen.";
-    $("gm-msg").className = "lane-msg show info";
+    $("gm-go").disabled = false;
+    message("Press Start, then play along on your guitar. I'll listen.", "info");
+    view = null;
+    if (!open) { open = true; requestAnimationFrame(frame); }
     $("gm").scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  $("gm-close").addEventListener("click", () => {
-    stop();
-    document.getElementById("playalong").classList.remove("gaming");
-    $("gm").hidden = true;
-    $("gm-launch").hidden = false;
-  });
+  $("gm-close").addEventListener("click", close);
   $("gm-go").addEventListener("click", start);
 }
 
 // switching songs or tabs ends a game
 export function stopGame() {
-  if (!api) return;
-  stop();
-  document.getElementById("playalong").classList.remove("gaming");
-  $("gm").hidden = true;
-  $("gm-launch").hidden = false;
+  if (api && open) close();
+}
+
+// the song's chords changed (edited, synced): redraw the tab
+export function refreshGame() {
+  if (open && !run) view = null;
 }
