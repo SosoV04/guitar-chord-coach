@@ -19,6 +19,7 @@ function loadSongs() {
 }
 function saveSongs() {
   try { localStorage.setItem(STORE, JSON.stringify(songs)); } catch { /* ignore */ }
+  document.dispatchEvent(new Event("songs-changed"));
 }
 const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
@@ -163,7 +164,7 @@ async function showFile() {
   videoMissing = true;
   $("pa-empty").hidden = false;
   $("pa-empty").innerHTML = song.file.cloud && !signedIn()
-    ? `This song's video is saved in your account.<br>Sign in below (☁️) to get it here, or tap “📁 Choose a video” and pick it again.`
+    ? `This song's video is saved in your account.<br>Sign in on the My songs tab to get it here, or tap “📁 Choose a video” and pick it again.`
     : `This song's video (${esc(song.file.name)}) isn't on this device yet.<br>Tap “📁 Choose a video” and pick the same video. Your chords and notes are kept.`;
 }
 
@@ -175,7 +176,7 @@ async function backUpVideo(id, blob) {
   const target = songs.find((x) => x.id === id);
   if (!target?.file || target.file.cloud || uploading.has(id)) return;
   const mine = () => song?.id === id;
-  if (!signedIn()) { if (mine()) videoNote("Sign in below (☁️) to keep this video in your account and play it on your other devices."); return; }
+  if (!signedIn()) { if (mine()) videoNote("Sign in on the My songs tab to keep this video in your account and play it on your other devices."); return; }
   if (blob.size > VIDEO_LIMIT) {
     if (mine()) videoNote(`This video is ${Math.round(blob.size / 1048576)} MB, over the 50 MB limit for syncing, so it stays on this device only. Trim it in your Photos app and choose it again to sync it.`);
     return;
@@ -569,6 +570,17 @@ async function startListening(useMic) {
   setListening(true);
   $("pa-status").textContent = "Listening. Press play on the video.";
   if (media.ready() && !media.playing()) media.play();
+}
+
+// ---------- used by the My songs tab ----------
+export const getSongs = () => songs;
+export function startNewSong() { if (song.videoId || song.file || song.chords.length) newSong(); }
+export function openSongById(id, play = false) {
+  const s = songs.find((x) => x.id === id);
+  if (!s) return;
+  if (song !== s) openSong(s);
+  window.scrollTo({ top: 0 });
+  if (play) document.getElementById("gm-open").click();
 }
 
 // ---------- wiring ----------

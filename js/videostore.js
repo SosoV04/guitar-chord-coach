@@ -25,3 +25,4 @@ async function run(mode, fn) {
 export const saveVideo = (id, file) => run("readwrite", (s) => s.put(file, id));
 export const loadVideo = (id) => run("readonly", (s) => s.get(id)).catch(() => undefined);
 export const deleteVideo = (id) => run("readwrite", (s) => s.delete(id)).catch(() => {});
+export const videoIds = () => run("readonly", (s) => s.getAllKeys()).then((k) => new Set(k)).catch(() => new Set());
