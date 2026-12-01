@@ -107,6 +107,14 @@ export function hearsChord(frame, target) {
   return mine >= 0.66 && mine >= best - 0.04;
 }
 
+// The few strongest notes right now (pitch classes), for riffs where notes ring into each other.
+export function strongNotes(frame, k = 2, minShare = 0.15) {
+  if (frame.energy < 1e-7) return [];
+  const total = frame.chroma.reduce((a, b) => a + b, 0) || 1;
+  return frame.chroma.map((v, pc) => ({ pc, share: v / total }))
+    .sort((a, b) => b.share - a.share).slice(0, k).filter((n) => n.share >= minShare).map((n) => n.pc);
+}
+
 // Strongest note being played (pitch class 0-11), or null if nothing clear.
 export function loudestNote(frame) {
   if (frame.energy < 1e-7) return null;

@@ -302,3 +302,14 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 #playalong.gaming .sync-box { display: none; }
 .video-note { font-size: .9rem; color: var(--muted); margin-top: 6px; min-height: 0; }
 .video-note:empty { display: none; }
+
+/* ---------- tab import ---------- */
+.tab-import { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; }
+.tab-import .howto.paste { flex: 1 1 240px; }
+.tab-import textarea { width: 100%; font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; padding: 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); margin-bottom: 8px; }
+.tab-sync { margin: 0 0 16px; background: var(--surface); border: 2px dashed var(--accent); border-radius: var(--radius); padding: 12px 14px; }
+.tab-sync .hint { margin: 4px 0 0; }
+.tab-sync .row { margin: 8px 0 0; }
+.tab-sync input[type=number] { width: 80px; }
+#playalong.gaming .tab-sync { display: block; }

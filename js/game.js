@@ -1,7 +1,7 @@
 // "Play it" game: the song scrolls past as guitar tab (six string lanes, fret numbers on the
 // strings, coloured by finger, strum arrows on top). You play along on your guitar and the
 // microphone checks whether you got each chord or note right and on time.
-import { getMicAudio, chromaFromSpectrum, matchChord, hearsChord, loudestNote } from "./detect.js";
+import { getMicAudio, chromaFromSpectrum, matchChord, hearsChord, loudestNote, strongNotes } from "./detect.js";
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
 import { findChord } from "./chords.js";
 
@@ -50,29 +50,55 @@ function closeMic() {
 }
 
 // ---------- cues ----------
-const pcOfNote = (cue) => (OPEN_MIDI[cue.note.s] + cue.note.f) % 12;
-const matches = (cue, frame) => (cue.note ? loudestNote(frame) === pcOfNote(cue) : hearsChord(frame, cue.name));
+const matches = (cue, frame) => (cue.notes ? strongNotes(frame).some((pc) => cue.pcs.has(pc)) : hearsChord(frame, cue.name));
 
 function buildView(song) {
-  const cues = song.chords.map((c) => {
-    const cue = { ...c, status: "pending" };
-    // which strings/frets/fingers to show on the tab
-    if (c.note) cue.dots = [{ s: c.note.s, f: c.note.f, finger: c.note.f ? -1 : 0 }];
-    else {
+  const entries = [...song.chords].sort((x, y) => x.t - y.t);
+  const cues = [];
+  for (const c of entries) {
+    if (c.note) {
+      const last = cues[cues.length - 1];
+      const dot = { s: c.note.s, f: c.note.f, t: c.t, tech: c.tech };
+      // fast single notes (riffs) are checked a beat at a time, not one by one
+      if (last?.notes && c.t - last.t < 0.45) { last.dots.push(dot); last.names.add(c.name); continue; }
+      cues.push({ t: c.t, notes: true, name: c.name, names: new Set([c.name]), dots: [dot], status: "pending" });
+    } else {
       const shape = findChord(c.name);
-      cue.dots = shape ? shape.frets.map((f, s) => ({ s, f, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [];
+      cues.push({
+        ...c, status: "pending",
+        dots: shape ? shape.frets.map((f, s) => ({ s, f, t: c.t, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [],
+      });
     }
-    return cue;
-  });
+  }
+  for (const c of cues) {
+    if (!c.notes) continue;
+    c.pcs = new Set(c.dots.map((d) => (OPEN_MIDI[d.s] + d.f) % 12));
+    c.name = [...c.names].join(" ");
+    // one finger per fret, starting from the lowest fretted note around here
+    const fretted = c.dots.filter((d) => d.f > 0).map((d) => d.f);
+    const pos = fretted.length ? Math.min(...fretted) : 1;
+    c.dots.forEach((d) => { d.finger = d.f === 0 ? 0 : Math.max(1, Math.min(4, d.f - pos + 1)); });
+  }
   cues.forEach((c, i) => {
     const next = cues[i + 1];
-    c.end = next ? next.t : c.t + 2;
-    const room = next ? next.t - c.t : 2;
-    c.deadline = c.t + Math.max(0.4, Math.min(1.2, room - 0.05));
+    const lastDot = Math.max(...c.dots.map((d) => d.t), c.t);
+    c.end = next ? next.t : lastDot + 2;
+    c.deadline = Math.max(c.t + 0.4, Math.min(next ? next.t + 0.1 : Infinity, lastDot + (c.notes ? 0.6 : 1.2)));
   });
-  // strum arrows: detected strums, or one down-strum per chord if the song has none
-  const strums = song.strums?.length ? song.strums : cues.filter((c) => !c.note).map((c) => ({ t: c.t, up: false }));
-  return { cues, strums };
+  // every dot in time order, so each can draw a line to the next one
+  const dots = cues.flatMap((c) => c.dots.map((d) => Object.assign(d, { cue: c }))).sort((x, y) => x.t - y.t);
+  dots.forEach((d, i) => { d.next = dots.slice(i + 1).find((n) => n.t > d.t + 0.01)?.t ?? d.t + 1.5; });
+  // speed: spread fast notes out so their circles don't overlap
+  const gaps = dots.slice(1).map((d, i) => d.t - dots[i].t).filter((g) => g > 0.02).sort((x, y) => x - y);
+  const small = gaps[Math.floor(gaps.length * 0.1)] ?? 1;
+  const pps = Math.max(170, Math.min(520, 34 / small));
+  // strum arrows: picks from a tab, detected strums, or one down-strum per chord
+  const strums = song.tab
+    ? dots.filter((d) => !d.tech && d.cue.notes).map((d) => ({ t: d.t, up: false, pick: true }))
+      .concat(cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false })))
+    : song.strums?.length ? song.strums : cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false }));
+  const labels = song.tab ? (song.tab.chords ?? []).map((c) => ({ t: song.tab.offset + (c.beat * 60) / song.tab.bpm, name: c.name })) : [];
+  return { cues, dots, strums, labels, pps };
 }
 
 // ---------- listening, ~16 times a second ----------
@@ -162,7 +188,8 @@ function draw() {
   const y = (s) => top + (5 - s) * gap; // high e on top, like tab
   const hitX = Math.max(70, W * 0.2);
   const now = api.media.time();
-  const xAt = (t) => hitX + (t - now) * PPS;
+  const pps = view?.pps ?? PPS;
+  const xAt = (t) => hitX + (t - now) * pps;
   const R = Math.min(15, gap * 0.46);
 
   // strings
@@ -179,51 +206,66 @@ function draw() {
     if (x < -20 || x > W + 20) continue;
     const passed = st.t < now;
     g.fillStyle = passed ? "rgba(255,255,255,.3)" : "#fff";
-    g.font = "700 18px system-ui, sans-serif";
+    g.font = st.pick ? "700 13px system-ui, sans-serif" : "700 18px system-ui, sans-serif";
     g.fillText(st.up ? "↑" : "↓", x, 14);
     g.strokeStyle = "rgba(255,255,255,.08)";
     g.lineWidth = 1;
     g.beginPath(); g.moveTo(x, 26); g.lineTo(x, H - 10); g.stroke();
   }
 
-  // cues
+  // chord names from an imported tab
+  g.font = "800 15px system-ui, sans-serif"; g.fillStyle = "#fff";
+  for (const l of view?.labels ?? []) {
+    const x = xAt(l.t);
+    if (x > -40 && x < W + 40) { g.textAlign = "left"; g.fillText(l.name, x - 6, 36); g.textAlign = "center"; }
+  }
+
+  const colour = (d) => (d.finger > 0 ? FINGER[d.finger] : d.finger === 0 ? FINGER[0] : "#ffffff");
+  const style = (c) => ({ faded: c.status === "miss", ring: c.status === "pending" ? null : c.status === "miss" ? MISS : HIT });
+  const visible = (view?.dots ?? []).filter((d) => xAt(d.next) > -R && xAt(d.t) < W + R);
+
+  // lines along the string until the next note
+  for (const d of visible) {
+    const x = xAt(d.t), xe = Math.min(xAt(d.next) - R - 3, x + pps * 2.5);
+    if (xe <= x + R) continue;
+    g.globalAlpha = style(d.cue).faded ? 0.3 : 0.7;
+    g.strokeStyle = colour(d); g.lineWidth = 4;
+    g.beginPath(); g.moveTo(x + R, y(d.s)); g.lineTo(xe, y(d.s)); g.stroke();
+  }
+  g.globalAlpha = 1;
+  // chord brackets + names
   for (const c of view?.cues ?? []) {
-    const x = xAt(c.t), xe = Math.min(xAt(c.end) - R - 4, x + PPS * 2.5);
-    if (xe < -R || x > W + R) continue;
-    const faded = c.status === "miss";
-    const ring = c.status === "pending" ? null : c.status === "miss" ? MISS : HIT;
-    g.globalAlpha = faded ? 0.45 : 1;
-    // sustain lines along each string
-    for (const d of c.dots) {
-      if (xe <= x + R) continue;
-      g.strokeStyle = d.finger > 0 ? FINGER[d.finger] : d.finger === 0 ? FINGER[0] : "#ffffff";
-      g.globalAlpha = (faded ? 0.3 : 0.75);
-      g.lineWidth = 4;
-      g.beginPath(); g.moveTo(x + R, y(d.s)); g.lineTo(xe, y(d.s)); g.stroke();
-    }
-    g.globalAlpha = faded ? 0.45 : 1;
-    // chord bracket + name
+    if (c.notes) continue;
+    const x = xAt(c.t);
+    if (x < -R || x > W + R) continue;
+    g.globalAlpha = style(c).faded ? 0.45 : 1;
     if (c.dots.length > 1) {
       const ys = c.dots.map((d) => y(d.s));
       g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 3;
       g.beginPath(); g.moveTo(x, Math.min(...ys)); g.lineTo(x, Math.max(...ys)); g.stroke();
     }
-    if (!c.note) {
-      g.fillStyle = "#fff"; g.font = "800 15px system-ui, sans-serif";
-      g.fillText(c.name, x, 36);
-    }
-    // the dots
-    for (const d of c.dots) {
-      const col = d.finger > 0 ? FINGER[d.finger] : d.finger === 0 ? FINGER[0] : "#ffffff";
-      g.beginPath(); g.arc(x, y(d.s), R, 0, Math.PI * 2);
-      g.fillStyle = "#1c1a17"; g.fill();
-      g.lineWidth = 3; g.strokeStyle = ring ?? col; g.stroke();
-      g.fillStyle = ring ?? col;
-      g.font = `800 ${Math.round(R * 1.05)}px system-ui, sans-serif`;
-      g.fillText(String(d.f), x, y(d.s) + 1);
-    }
-    g.globalAlpha = 1;
+    g.fillStyle = "#fff"; g.font = "800 15px system-ui, sans-serif";
+    g.fillText(c.name, x, 36);
   }
+  // the dots
+  for (const d of visible) {
+    const x = xAt(d.t);
+    if (x < -R || x > W + R) continue;
+    const { faded, ring } = style(d.cue);
+    g.globalAlpha = faded ? 0.45 : 1;
+    const col = colour(d);
+    g.beginPath(); g.arc(x, y(d.s), R, 0, Math.PI * 2);
+    g.fillStyle = "#1c1a17"; g.fill();
+    g.lineWidth = 3; g.strokeStyle = ring ?? col; g.stroke();
+    g.fillStyle = ring ?? col;
+    g.font = `800 ${Math.round(R * 1.05)}px system-ui, sans-serif`;
+    g.fillText(String(d.f), x, y(d.s) + 1);
+    if (d.tech) { // h = hammer-on, p = pull-off, s = slide, b = bend: don't pick this one
+      g.fillStyle = "#fff"; g.font = "700 11px system-ui, sans-serif";
+      g.fillText(d.tech, x, y(d.s) - R - 6);
+    }
+  }
+  g.globalAlpha = 1;
 
   // playhead + string names
   const grad = g.createLinearGradient(hitX - 14, 0, hitX + 14, 0);
@@ -264,7 +306,7 @@ function frame() {
     if (cue && run.waitMode && now >= cue.t && !run.waiting) {
       run.waiting = true;
       api.media.pause();
-      message(`Play ${cue.note ? `the note ${cue.name}` : cue.name} to keep going`, "wait");
+      message(`Play ${cue.notes ? `${cue.name} (${[...new Set(cue.dots.map((d) => `${STRING_SHORT[d.s]} string fret ${d.f}`))].slice(0, 3).join(", ")})` : cue.name} to keep going`, "wait");
     } else if (cue && !run.waitMode && now > cue.deadline) {
       miss(cue);
     }

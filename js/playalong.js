@@ -7,6 +7,7 @@ import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt
 import { playNote } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
 import { initGame, stopGame, refreshGame } from "./game.js";
+import { parseAnyTab, parseTextTab, tabEntries } from "./tab.js";
 import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
@@ -229,7 +230,8 @@ async function useFile(file) {
     backUpVideo(song.id, file);
     return;
   }
-  const fresh = !song.videoId && !song.file && !song.chords.length;
+  // a song with no video yet (e.g. an imported tab) gets this video; otherwise start a new song
+  const fresh = !song.videoId && !song.file && (!song.chords.length || !!song.tab);
   if (!fresh) newSong();
   song.file = { name: file.name, size: file.size };
   song.videoId = "";
@@ -249,7 +251,47 @@ async function useFile(file) {
     $("pa-status").textContent = "Couldn't keep a copy of the video on this device (not enough space?). It works now, but you'll need to choose it again next time.";
   }
   backUpVideo(song.id, file);
-  findChordsInFile(file);
+  if (song.tab) { $("pa-status").textContent = "Video added to your tab. Now line them up below."; renderTabSync(); }
+  else findChordsInFile(file);
+}
+
+// ---------- imported tabs ----------
+function applyTab() {
+  // the tab's notes replace automatically found chords; anything added by hand stays
+  song.chords = song.chords.filter((c) => !c.tab && !c.auto).concat(tabEntries(song.tab)).sort((a, b) => a.t - b.t);
+  persist();
+  renderTimeline();
+  renderTabSync();
+}
+
+function importTab(tab, fileName = "") {
+  const hasVideo = !!(song.videoId || song.file);
+  if (song.tab || (!hasVideo && song.chords.length)) newSong();
+  song.tab = tab;
+  if (!song.title || song.title === "Untitled song") {
+    song.title = tab.title || fileName.replace(/\.[^.]+$/, "").replace(/\.chordcoach$/, "") || "Imported tab";
+    $("pa-title").value = song.title;
+  }
+  // if a video is already playing, start the tab where the video is now
+  if (hasVideo && media.ready() && !tab.offset) tab.offset = Math.round(now() * 100) / 100;
+  applyTab();
+  $("pa-status").textContent = `Imported ${tab.notes.length} notes.` + (hasVideo ? " Line the tab up with the video below." : " Now choose the video that goes with it (📁 Choose a video), then line them up.");
+  $("pa-tabsync").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function renderTabSync() {
+  const tab = song?.tab;
+  $("pa-tabsync").hidden = !tab;
+  if (!tab) return;
+  $("ts-bpm").value = tab.bpm;
+  const t = tab.offset;
+  $("ts-info").textContent = `Tab starts at ${fmt(t)}.${String(Math.round((t % 1) * 100)).padStart(2, "0")} · ${tab.notes.length} notes`;
+}
+
+function moveTab(change) {
+  Object.assign(song.tab, change);
+  song.tab.offset = Math.max(0, Math.round(song.tab.offset * 100) / 100);
+  applyTab();
 }
 
 // ---------- songs ----------
@@ -283,6 +325,7 @@ function openSong(s) {
   try { localStorage.setItem("current-song", s.id); } catch { /* ignore */ }
   renderSongList();
   renderTimeline();
+  renderTabSync();
   showMedia();
 }
 
@@ -546,6 +589,35 @@ export function initPlayAlong() {
     if ($("pa-tapnotes").checked) addEntry({ t: now(), name: noteAt(s, f), note: { s, f } });
   });
 
+  $("pa-tabfile").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try { importTab(parseAnyTab(file.name, await file.text()), file.name); }
+    catch (err) { $("pa-status").textContent = `Couldn't read that tab: ${err.message}`; $("pa-status").scrollIntoView({ block: "nearest" }); }
+  });
+  $("pa-tabpaste").addEventListener("click", () => {
+    try { importTab(parseTextTab($("pa-tabtext").value)); $("pa-tabtext").value = ""; }
+    catch (err) { $("pa-status").textContent = err.message; }
+  });
+  $("ts-now").addEventListener("click", () => moveTab({ offset: now() }));
+  $("pa-tabsync").addEventListener("click", (e) => {
+    const d = e.target.dataset.shift;
+    if (d) moveTab({ offset: song.tab.offset + Number(d) });
+  });
+  $("ts-bpm").addEventListener("change", () => {
+    const bpm = Number($("ts-bpm").value);
+    if (bpm >= 20 && bpm <= 300) moveTab({ bpm });
+  });
+  $("ts-remove").addEventListener("click", () => {
+    if (!confirm("Remove the tab from this song?")) return;
+    song.chords = song.chords.filter((c) => !c.tab);
+    delete song.tab;
+    persist();
+    renderTimeline();
+    renderTabSync();
+  });
+
   $("pa-file").addEventListener("change", (e) => {
     const file = e.target.files[0];
     e.target.value = "";
@@ -693,6 +765,7 @@ export function initPlayAlong() {
         lastActive = -2;
         selected = -1;
         renderTimeline();
+        renderTabSync();
         if (!sameVideo) showMedia();
         else if (isFile() && videoMissing && s.file?.cloud) showFile();
       }
