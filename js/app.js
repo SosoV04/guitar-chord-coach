@@ -2,6 +2,7 @@ import { CHORDS, GROUPS, findChord } from "./chords.js";
 import { chordSVG } from "./diagram.js";
 import { strum } from "./sound.js";
 import { initPlayAlong } from "./playalong.js";
+import { stopGame } from "./game.js";
 import { initNeck } from "./neck.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ function save(key, value) {
 // ---------- tabs ----------
 const tabs = document.querySelectorAll(".tabs button");
 function show(view) {
+  if (view !== "playalong") stopGame();
   tabs.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
   document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== view));
   save("view", view);

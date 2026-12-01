@@ -119,6 +119,14 @@
         <button id="pa-new" class="secondary">New song</button>
         <button id="pa-delete" class="secondary" hidden>Delete song</button>
       </div>
+      <div class="sync-box" id="sync-box" hidden>
+        <form class="row" id="sync-form">
+          <input type="email" id="sync-email" placeholder="Your email" aria-label="Email" autocomplete="email" required>
+          <button class="secondary">☁️ Email me a sign-in link</button>
+        </form>
+        <button class="secondary" id="sync-out" hidden>Sign out</button>
+        <span class="status" id="sync-status"></span>
+      </div>
 
       <div class="source-card">
         <label class="primary file-btn big">📁 Choose a video<input type="file" id="pa-file" accept="video/*,audio/*" hidden></label>
@@ -136,6 +144,28 @@
           </ol>
           <p>The app finds the chords by itself in a few seconds and lights up where to put your fingers as the video plays. The video stays on your phone, so next time just pick the song from the list at the top. On a computer it works the same way: save the video, then choose it.</p>
         </details>
+      </div>
+
+      <div class="game-start" id="gm-launch">
+        <button class="primary big-btn" id="gm-open">🎮 Play it: you play, the app listens</button>
+        <span class="muted">Play the song on your guitar and score points for every chord and note you get right.</span>
+      </div>
+
+      <div class="game" id="gm" hidden>
+        <div class="game-top">
+          <div class="score-box"><div class="label">Score</div><div class="score" id="gm-score">0</div></div>
+          <div class="score-box"><div class="label">Streak</div><div class="score" id="gm-streak">0</div></div>
+          <div class="score-box"><div class="label">Best</div><div class="score muted" id="gm-best">–</div></div>
+          <div class="hear"><div class="label">I hear</div><div class="hear-name" id="gm-hear">–</div><div class="meter"><div id="gm-level"></div></div></div>
+        </div>
+        <div class="lane" id="gm-lane"><div class="hitline"></div><div class="cues" id="gm-cues"></div><div class="lane-msg" id="gm-msg"></div></div>
+        <div class="row game-controls">
+          <button class="primary" id="gm-go">▶ Start</button>
+          <label class="check"><input type="checkbox" id="gm-wait"> Wait for me (pauses until you play it right)</label>
+          <label class="check"><input type="checkbox" id="gm-sound"> Hear the video (use headphones)</label>
+          <button class="secondary" id="gm-close">Back to editing</button>
+        </div>
+        <div class="results" id="gm-results" hidden></div>
       </div>
 
       <div class="pa-layout">

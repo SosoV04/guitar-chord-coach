@@ -76,6 +76,46 @@ export function matchChord({ chroma, bass, energy }, current = null, minScore = 
   return best;
 }
 
+// ---------- checking what you play (game mode) ----------
+// Reduces any chord name to the major/minor triad the detector knows: "A7" -> "A", "F#m7" -> "F#m".
+const PCS = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+export function triadOf(name) {
+  const m = /^([A-G](?:#|b)?)(.*)$/.exec(String(name).trim());
+  if (!m || PCS[m[1]] === undefined) return null;
+  const minor = /^m(?!aj)/.test(m[2]);
+  return { root: PCS[m[1]], name: NOTE_NAMES[PCS[m[1]]] + (minor ? "m" : "") };
+}
+
+// Does this frame sound like the chord we want? Accepts it when the wanted chord is the best
+// match, or within a whisker of it (open-string voicings blur the line between e.g. G and Em).
+export function hearsChord(frame, target) {
+  const want = triadOf(target);
+  if (!want || frame.energy < 1e-7) return false;
+  const max = Math.max(...frame.chroma);
+  if (max <= 0) return false;
+  const total = frame.chroma.reduce((a, b) => a + b, 0);
+  const sorted = [...frame.chroma].sort((a, b) => b - a);
+  if ((sorted[0] + sorted[1] + sorted[2]) / total < 0.4) return false;
+  const c = normalize(frame.chroma.map((x) => Math.log1p(20 * x / max)));
+  const bmax = Math.max(...frame.bass) || 1;
+  let best = 0, mine = 0;
+  for (const t of TEMPLATES) {
+    const score = dot(c, t.v) + BASS_WEIGHT * (frame.bass[t.root] / bmax);
+    best = Math.max(best, score);
+    if (t.name === want.name) mine = score;
+  }
+  return mine >= 0.66 && mine >= best - 0.04;
+}
+
+// Strongest note being played (pitch class 0-11), or null if nothing clear.
+export function loudestNote(frame) {
+  if (frame.energy < 1e-7) return null;
+  const total = frame.chroma.reduce((a, b) => a + b, 0);
+  let pc = 0;
+  for (let i = 1; i < 12; i++) if (frame.chroma[i] > frame.chroma[pc]) pc = i;
+  return frame.chroma[pc] / total > 0.3 ? pc : null;
+}
+
 // Turns a stream of per-frame guesses into steady chord changes.
 // A chord counts once it wins at least 3 of the last 7 frames and most of the frames where
 // any chord was heard (gaps between strums don't count against it).

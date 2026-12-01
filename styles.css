@@ -255,3 +255,49 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .quiz-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; text-align: center; }
 .quiz-ask { font-size: 1.4rem; min-height: 1.5em; }
 .tips li { margin: 6px 0; }
+
+/* ---------- game ---------- */
+.game-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 16px; }
+.big-btn { font-size: 1.1rem; padding: 12px 26px; }
+#playalong.gaming .source-card, #playalong.gaming .detect-card, #playalong.gaming #pa-timeline,
+#playalong.gaming #pa-timeline + #pa-nudge, #playalong.gaming .add-chords, #playalong.gaming h2 { display: none; }
+.game { background: var(--surface); border: 2px solid var(--accent); border-radius: var(--radius); padding: 12px 14px; margin: 0 0 16px; }
+.game-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+.score-box, .hear { background: var(--bg); border-radius: 12px; padding: 6px 12px; text-align: center; min-width: 80px; }
+.score { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.hear { flex: 1 1 140px; }
+.hear-name { font-size: 1.4rem; font-weight: 700; line-height: 1.2; }
+.meter { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+.meter div { height: 100%; width: 0; background: var(--good); transition: width .06s; }
+.lane { position: relative; height: 104px; margin: 12px 0 4px; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(90deg, var(--wood) 0, var(--wood) 100%); border: 1px solid var(--wood-line); }
+.hitline { position: absolute; left: 88px; top: 0; bottom: 0; width: 4px; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.cues { position: absolute; inset: 0; }
+.cue { position: absolute; left: 0; top: 18px; transform: translateX(-9999px); margin-left: -34px; width: 68px; height: 68px;
+  border-radius: 14px; background: var(--surface); border: 2px solid var(--text); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; will-change: transform; }
+.cue b { font-size: 1.35rem; line-height: 1.1; }
+.cue small { font-size: .62rem; line-height: 1.1; color: var(--muted); }
+.cue.note { border-color: var(--ghost); }
+.cue.perfect { background: var(--good); border-color: var(--good); color: #fff; }
+.cue.good { background: var(--ghost); border-color: var(--ghost); color: #fff; }
+.cue.perfect small, .cue.good small, .cue.miss small { color: inherit; }
+.cue.miss { background: var(--bad); border-color: var(--bad); color: #fff; opacity: .55; }
+.lane-msg { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); max-width: calc(100% - 130px);
+  font-weight: 800; font-size: 1.3rem; text-align: right; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.lane-msg.show { opacity: 1; }
+.lane-msg.perfect { color: var(--good); } .lane-msg.good { color: var(--ghost); } .lane-msg.miss { color: var(--bad); }
+.lane-msg.count { font-size: 3rem; right: 45%; }
+.lane-msg.info, .lane-msg.wait { font-size: 1.05rem; font-weight: 600; color: var(--text); }
+.game-controls { margin: 10px 0 0; }
+.results { text-align: center; border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+.big-score { font-size: 2.4rem; font-weight: 800; }
+@media (max-width: 720px) { #playalong.gaming .pa-layout { grid-template-areas: "neck" "video" "next"; } }
+
+/* ---------- sync ---------- */
+.sync-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: -6px 0 12px; }
+.sync-box .status { min-height: 0; }
+.sync-box form { margin: 0; flex: 1 1 320px; }
+.sync-box input[type=email] { flex: 1 1 180px; font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); min-width: 0; }
+.sync-box .status.bad { color: var(--bad); }
+#playalong.gaming .sync-box { display: none; }
