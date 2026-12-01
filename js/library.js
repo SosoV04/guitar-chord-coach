@@ -42,7 +42,7 @@ async function render() {
     return `<div class="song-card" data-id="${esc(s.id)}">
       <div class="thumb">${thumb}</div>
       <div class="info">
-        <b>${esc(s.title || "Untitled song")}</b>
+        <b class="title-row">${esc(s.title || "Untitled song")} <button class="rename" data-act="rename" aria-label="Rename ${esc(s.title || "song")}" title="Rename">✏️</button></b>
         <small>${kind} · ${what}</small>
         <small class="muted">${video}${best[s.id] ? ` · best ${best[s.id]} pts` : ""}${s.updatedAt ? ` · ${when(s.updatedAt)}` : ""}</small>
       </div>
@@ -54,6 +54,27 @@ async function render() {
   }).join("");
 }
 
+// swap the title for a text box; Enter or tapping away saves, Esc cancels
+function startRename(card) {
+  const song = api.songs().find((s) => s.id === card.dataset.id);
+  const title = card.querySelector(".title-row");
+  title.outerHTML = `<form class="rename-form"><input type="text" maxlength="80" value="${esc(song.title === "Untitled song" ? "" : song.title)}" placeholder="Song or riff name" aria-label="Song name"><button class="primary">Save</button></form>`;
+  const form = card.querySelector(".rename-form");
+  const input = form.querySelector("input");
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (saveIt) => {
+    if (done) return;
+    done = true;
+    if (saveIt) api.rename(song.id, input.value); // re-renders the list
+    else render();
+  };
+  form.addEventListener("submit", (e) => { e.preventDefault(); finish(true); });
+  input.addEventListener("keydown", (e) => { if (e.key === "Escape") finish(false); });
+  input.addEventListener("blur", () => setTimeout(() => finish(true), 150));
+}
+
 export function initLibrary(opts) {
   api = opts;
   $("sl-search").addEventListener("input", render);
@@ -61,7 +82,9 @@ export function initLibrary(opts) {
   $("sl-list").addEventListener("click", (e) => {
     const card = e.target.closest(".song-card");
     if (!card) return;
+    if (e.target.closest(".rename-form")) return;
     const act = e.target.closest("[data-act]")?.dataset.act ?? "open";
+    if (act === "rename") { startRename(card); return; }
     api.open(card.dataset.id, act === "play");
   });
   document.addEventListener("songs-changed", render);

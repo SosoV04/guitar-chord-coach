@@ -3,7 +3,7 @@
 A small web app for learning guitar chords fast, and (coming soon) playing along with songs from YouTube.
 
 ## What's in it now
-- **My songs**: every song you've saved, on every device you sign in on. Search, then tap **Play** to open it with the game ready (an uploaded video downloads from your account if it isn't on this device). Sign-in for syncing lives here too.
+- **My songs**: every song you've saved, on every device you sign in on. Rename a song with ✏️ (it syncs), search, then tap **Play** to open it with the game ready (an uploaded video downloads from your account if it isn't on this device). Sign-in for syncing lives here too.
 - **Chords**: diagrams for the beginner chords, sevenths and a few next-step chords. Tap one to hear it.
 - **Flashcards**: see a chord name, make the shape, flip to check. Chords you miss come up more often.
 - **Name it**: see a diagram, pick the right chord name.

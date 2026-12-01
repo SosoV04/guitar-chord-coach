@@ -333,3 +333,9 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
   .song-card .actions { grid-column: 1 / -1; justify-content: stretch; }
   .song-card .actions button { flex: 1; }
 }
+.song-card .title-row { display: flex; align-items: center; gap: 6px; }
+.song-card .rename { border: 0; background: none; cursor: pointer; font-size: .95rem; padding: 4px 6px; border-radius: 8px; opacity: .7; }
+.song-card .rename:hover { opacity: 1; background: var(--bg); }
+.rename-form { display: flex; gap: 6px; margin: 0 0 2px; }
+.rename-form input { flex: 1; min-width: 0; font: inherit; font-weight: 600; padding: 6px 10px; border-radius: 10px; border: 2px solid var(--accent); background: var(--bg); color: var(--text); }
+.rename-form button { padding: 6px 14px; min-height: 0; }

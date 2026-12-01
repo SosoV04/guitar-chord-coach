@@ -574,6 +574,16 @@ async function startListening(useMic) {
 
 // ---------- used by the My songs tab ----------
 export const getSongs = () => songs;
+export function renameSong(id, title) {
+  const s = songs.find((x) => x.id === id);
+  if (!s) return;
+  s.title = title.trim() || "Untitled song";
+  s.updatedAt = Date.now();
+  pushSong(s); // syncs to your other devices
+  saveSongs();
+  renderSongList();
+  if (song?.id === id) $("pa-title").value = s.title === "Untitled song" ? "" : s.title;
+}
 export function startNewSong() { if (song.videoId || song.file || song.chords.length) newSong(); }
 export function openSongById(id, play = false) {
   const s = songs.find((x) => x.id === id);

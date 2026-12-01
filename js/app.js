@@ -1,7 +1,7 @@
 import { CHORDS, GROUPS, findChord } from "./chords.js";
 import { chordSVG } from "./diagram.js";
 import { strum } from "./sound.js";
-import { initPlayAlong, getSongs, openSongById, startNewSong } from "./playalong.js";
+import { initPlayAlong, getSongs, openSongById, startNewSong, renameSong } from "./playalong.js";
 import { initLibrary } from "./library.js";
 import { stopGame } from "./game.js";
 import { initNeck } from "./neck.js";
@@ -162,5 +162,5 @@ $("chg-save").addEventListener("click", () => {
   renderPair();
 });
 initPlayAlong();
-initLibrary({ songs: getSongs, newSong: startNewSong, show, open: (id, play) => { show("playalong"); openSongById(id, play); } });
+initLibrary({ songs: getSongs, rename: renameSong, newSong: startNewSong, show, open: (id, play) => { show("playalong"); openSongById(id, play); } });
 initNeck();
