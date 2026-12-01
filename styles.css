@@ -313,3 +313,29 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .tab-sync .row { margin: 8px 0 0; }
 .tab-sync input[type=number] { width: 80px; }
 #playalong.gaming .tab-sync { display: block; }
+
+/* ---------- my songs ---------- */
+#songs .sync-box { margin: 0 0 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.songs-tools { margin-top: 0; }
+.songs-tools input[type=search] { flex: 1 1 200px; font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); min-width: 0; }
+.song-list { display: grid; gap: 10px; }
+.song-card { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; cursor: pointer; }
+.song-card:hover { border-color: var(--accent); }
+.song-card .thumb { width: 72px; height: 54px; border-radius: 10px; overflow: hidden; background: #1c1a17; display: flex; align-items: center; justify-content: center; font-size: 1.6rem; }
+.song-card .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.song-card .info { display: flex; flex-direction: column; min-width: 0; }
+.song-card .info b { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.song-card .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 560px) {
+  .song-card { grid-template-columns: 56px minmax(0, 1fr); }
+  .song-card .thumb { width: 56px; height: 56px; }
+  .song-card .actions { grid-column: 1 / -1; justify-content: stretch; }
+  .song-card .actions button { flex: 1; }
+}
+.song-card .title-row { display: flex; align-items: center; gap: 6px; }
+.song-card .rename { border: 0; background: none; cursor: pointer; font-size: .95rem; padding: 4px 6px; border-radius: 8px; opacity: .7; }
+.song-card .rename:hover { opacity: 1; background: var(--bg); }
+.rename-form { display: flex; gap: 6px; margin: 0 0 2px; }
+.rename-form input { flex: 1; min-width: 0; font: inherit; font-weight: 600; padding: 6px 10px; border-radius: 10px; border: 2px solid var(--accent); background: var(--bg); color: var(--text); }
+.rename-form button { padding: 6px 14px; min-height: 0; }

@@ -1,7 +1,8 @@
 import { CHORDS, GROUPS, findChord } from "./chords.js";
 import { chordSVG } from "./diagram.js";
 import { strum } from "./sound.js";
-import { initPlayAlong } from "./playalong.js";
+import { initPlayAlong, getSongs, openSongById, startNewSong, renameSong } from "./playalong.js";
+import { initLibrary } from "./library.js";
 import { stopGame } from "./game.js";
 import { initNeck } from "./neck.js";
 
@@ -22,6 +23,7 @@ function show(view) {
   tabs.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
   document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== view));
   save("view", view);
+  document.dispatchEvent(new CustomEvent("view-shown", { detail: view }));
 }
 tabs.forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 show(load("view", "library"));
@@ -160,4 +162,5 @@ $("chg-save").addEventListener("click", () => {
   renderPair();
 });
 initPlayAlong();
+initLibrary({ songs: getSongs, rename: renameSong, newSong: startNewSong, show, open: (id, play) => { show("playalong"); openSongById(id, play); } });
 initNeck();

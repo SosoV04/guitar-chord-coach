@@ -12,6 +12,7 @@
   <header class="top">
     <h1>🎸 Chord Coach</h1>
     <nav class="tabs" role="tablist">
+      <button role="tab" data-view="songs">My songs</button>
       <button role="tab" data-view="library" aria-selected="true">Chords</button>
       <button role="tab" data-view="neck">Fretboard</button>
       <button role="tab" data-view="drill">Flashcards</button>
@@ -22,6 +23,23 @@
   </header>
 
   <main>
+    <!-- My songs: everything you've saved, on every device you sign in on -->
+    <section id="songs" class="view" hidden>
+        <div class="sync-box" id="sync-box" hidden>
+        <form class="row" id="sync-form">
+          <input type="email" id="sync-email" placeholder="Your email" aria-label="Email" autocomplete="email" required>
+          <button class="secondary">☁️ Email me a sign-in link</button>
+        </form>
+        <button class="secondary" id="sync-out" hidden>Sign out</button>
+        <span class="status" id="sync-status"></span>
+      </div>
+      <div class="songs-tools row">
+        <input type="search" id="sl-search" placeholder="Search your songs" aria-label="Search your songs">
+        <button class="primary" id="sl-new">＋ Add a song</button>
+      </div>
+      <div class="song-list" id="sl-list"></div>
+    </section>
+
     <!-- Chord library -->
     <section id="library" class="view">
       <p class="hint">Tap a chord to hear it. Numbers are fingers: 1 index, 2 middle, 3 ring, 4 pinky. ○ = play open, ✕ = don't play.</p>
@@ -119,14 +137,6 @@
         <button id="pa-new" class="secondary">New song</button>
         <button id="pa-delete" class="secondary" hidden>Delete song</button>
       </div>
-      <div class="sync-box" id="sync-box" hidden>
-        <form class="row" id="sync-form">
-          <input type="email" id="sync-email" placeholder="Your email" aria-label="Email" autocomplete="email" required>
-          <button class="secondary">☁️ Email me a sign-in link</button>
-        </form>
-        <button class="secondary" id="sync-out" hidden>Sign out</button>
-        <span class="status" id="sync-status"></span>
-      </div>
 
       <div class="source-card">
         <label class="primary file-btn big">📁 Choose a video<input type="file" id="pa-file" accept="video/*,audio/*" hidden></label>
@@ -216,7 +226,7 @@
                 <option value="1" selected>1×</option>
               </select>
             </label>
-            <label>Song name <input id="pa-title" type="text" placeholder="Untitled song"></label>
+            <label>Song name <input id="pa-title" type="text" placeholder="Name this song or riff"></label>
           </div>
         </div>
 
