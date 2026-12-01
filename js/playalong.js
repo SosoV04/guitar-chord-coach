@@ -7,7 +7,7 @@ import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt
 import { playNote } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
 import { initGame, stopGame } from "./game.js";
-import { initSync, pushSong, deleteSong } from "./sync.js";
+import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "songs";
@@ -149,17 +149,64 @@ function playFile(blob) {
 
 async function showFile() {
   const id = song.id;
-  const blob = await loadVideo(id);
+  let blob = await loadVideo(id);
   if (song.id !== id) return; // switched songs while loading
-  if (blob) { playFile(blob); return; }
+  if (!blob && song.file.cloud && signedIn()) {
+    $("pa-empty").hidden = false;
+    $("pa-empty").textContent = "Getting the video from your account…";
+    blob = await downloadVideo(id);
+    if (blob) saveVideo(id, blob).catch(() => {});
+    if (song.id !== id) return;
+  }
+  if (blob) { videoMissing = false; playFile(blob); return; }
   videoMissing = true;
   $("pa-empty").hidden = false;
-  $("pa-empty").innerHTML = `This song's video (${esc(song.file.name)}) isn't on this device yet.<br>Tap “📁 Choose a video” and pick the same video. Your chords and notes are kept.`;
+  $("pa-empty").innerHTML = song.file.cloud && !signedIn()
+    ? `This song's video is saved in your account.<br>Sign in below (☁️) to get it here, or tap “📁 Choose a video” and pick it again.`
+    : `This song's video (${esc(song.file.name)}) isn't on this device yet.<br>Tap “📁 Choose a video” and pick the same video. Your chords and notes are kept.`;
+}
+
+// ---------- copying videos to your account, so your other devices can play them ----------
+function videoNote(text) { $("pa-video-status").textContent = text; }
+const uploading = new Set();
+
+async function backUpVideo(id, blob) {
+  const target = songs.find((x) => x.id === id);
+  if (!target?.file || target.file.cloud || uploading.has(id)) return;
+  const mine = () => song?.id === id;
+  if (!signedIn()) { if (mine()) videoNote("Sign in below (☁️) to keep this video in your account and play it on your other devices."); return; }
+  if (blob.size > VIDEO_LIMIT) {
+    if (mine()) videoNote(`This video is ${Math.round(blob.size / 1048576)} MB, over the 50 MB limit for syncing, so it stays on this device only. Trim it in your Photos app and choose it again to sync it.`);
+    return;
+  }
+  uploading.add(id);
+  if (mine()) videoNote(`Saving the video to your account (${Math.round(blob.size / 1048576)} MB)…`);
+  const result = await uploadVideo(id, blob);
+  uploading.delete(id);
+  if (result === "ok") {
+    target.file.cloud = true;
+    target.updatedAt = Date.now();
+    saveSongs();
+    pushSong(target);
+    if (mine()) videoNote("✓ Video saved to your account. It will open on your other devices too.");
+  } else if (mine()) {
+    videoNote(`Couldn't save the video to your account (${result}). It still works on this device.`);
+  }
+}
+
+// after signing in: back up any videos added while signed out, and fetch a missing one
+async function onSignedIn() {
+  for (const s of songs.filter((x) => x.file && !x.file.cloud)) {
+    const blob = await loadVideo(s.id);
+    if (blob) await backUpVideo(s.id, blob);
+  }
+  if (isFile() && videoMissing) showFile();
 }
 
 function showMedia() {
   stopListening();
   videoMissing = false;
+  videoNote("");
   $("pa-empty").textContent = "Choose a video or paste a YouTube link to start.";
   if (isFile()) {
     destroyYouTube();
@@ -179,6 +226,7 @@ async function useFile(file) {
     playFile(file);
     try { await saveVideo(song.id, file); } catch { /* still plays this time */ }
     $("pa-status").textContent = "Video added. Your chords and notes are ready, press play.";
+    backUpVideo(song.id, file);
     return;
   }
   const fresh = !song.videoId && !song.file && !song.chords.length;
@@ -200,6 +248,7 @@ async function useFile(file) {
   } catch {
     $("pa-status").textContent = "Couldn't keep a copy of the video on this device (not enough space?). It works now, but you'll need to choose it again next time.";
   }
+  backUpVideo(song.id, file);
   findChordsInFile(file);
 }
 
@@ -545,7 +594,7 @@ export function initPlayAlong() {
   });
   $("pa-new").addEventListener("click", newSong);
   $("pa-delete").addEventListener("click", () => {
-    if (song.file) deleteVideo(song.id);
+    if (song.file) { deleteVideo(song.id); removeVideo(song.id); }
     deleteSong(song.id);
     songs = songs.filter((s) => s.id !== song.id);
     saveSongs();
@@ -630,6 +679,7 @@ export function initPlayAlong() {
   });
 
   initSync({
+    signedIn: onSignedIn,
     all: () => songs,
     put: (s) => {
       const i = songs.findIndex((x) => x.id === s.id);
@@ -642,6 +692,7 @@ export function initPlayAlong() {
         selected = -1;
         renderTimeline();
         if (!sameVideo) showMedia();
+        else if (isFile() && videoMissing && s.file?.cloud) showFile();
       }
       renderSongList();
     },

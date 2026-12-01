@@ -301,3 +301,5 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .sync-box input[type=email] { flex: 1 1 180px; font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); min-width: 0; }
 .sync-box .status.bad { color: var(--bad); }
 #playalong.gaming .sync-box { display: none; }
+.video-note { font-size: .9rem; color: var(--muted); margin-top: 6px; min-height: 0; }
+.video-note:empty { display: none; }
