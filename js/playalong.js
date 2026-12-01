@@ -7,6 +7,7 @@ import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt
 import { playNote } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
 import { initGame, stopGame } from "./game.js";
+import { initSync, pushSong, deleteSong } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "songs";
@@ -28,6 +29,7 @@ let playerReady = false;
 let selected = -1; // index of selected timeline chip
 let lastActive = -2;
 let fileUrl = null; // object URL of the uploaded video being shown
+let videoMissing = false; // this song's video was picked on another device
 
 // A song's video is either a YouTube id (song.videoId) or an uploaded file (song.file = { name }).
 const isFile = () => !!song?.file;
@@ -150,12 +152,14 @@ async function showFile() {
   const blob = await loadVideo(id);
   if (song.id !== id) return; // switched songs while loading
   if (blob) { playFile(blob); return; }
+  videoMissing = true;
   $("pa-empty").hidden = false;
-  $("pa-empty").innerHTML = `This song's video (${esc(song.file.name)}) isn't saved on this device.<br>Tap “📁 Choose a video” and pick it again. Your chords are kept.`;
+  $("pa-empty").innerHTML = `This song's video (${esc(song.file.name)}) isn't on this device yet.<br>Tap “📁 Choose a video” and pick the same video. Your chords and notes are kept.`;
 }
 
 function showMedia() {
   stopListening();
+  videoMissing = false;
   $("pa-empty").textContent = "Choose a video or paste a YouTube link to start.";
   if (isFile()) {
     destroyYouTube();
@@ -169,6 +173,14 @@ function showMedia() {
 }
 
 async function useFile(file) {
+  if (isFile() && videoMissing) {
+    // the song came from another device: attach this video to it and keep its chords
+    videoMissing = false;
+    playFile(file);
+    try { await saveVideo(song.id, file); } catch { /* still plays this time */ }
+    $("pa-status").textContent = "Video added. Your chords and notes are ready, press play.";
+    return;
+  }
   const fresh = !song.videoId && !song.file && !song.chords.length;
   if (!fresh) newSong();
   song.file = { name: file.name, size: file.size };
@@ -194,6 +206,8 @@ async function useFile(file) {
 // ---------- songs ----------
 function persist() {
   if (!song) return;
+  song.updatedAt = Date.now();
+  pushSong(song);
   const i = songs.findIndex((s) => s.id === song.id);
   if (i === -1) songs.unshift(song); else songs[i] = song;
   saveSongs();
@@ -532,6 +546,7 @@ export function initPlayAlong() {
   $("pa-new").addEventListener("click", newSong);
   $("pa-delete").addEventListener("click", () => {
     if (song.file) deleteVideo(song.id);
+    deleteSong(song.id);
     songs = songs.filter((s) => s.id !== song.id);
     saveSongs();
     songs.length ? openSong(songs[0]) : newSong();
@@ -612,6 +627,31 @@ export function initPlayAlong() {
       e.preventDefault();
       media.playing() ? media.pause() : media.play();
     }
+  });
+
+  initSync({
+    all: () => songs,
+    put: (s) => {
+      const i = songs.findIndex((x) => x.id === s.id);
+      if (i === -1) songs.unshift(s); else songs[i] = s;
+      saveSongs();
+      if (song?.id === s.id) {
+        const sameVideo = song.videoId === s.videoId && !!song.file === !!s.file;
+        song = s;
+        lastActive = -2;
+        selected = -1;
+        renderTimeline();
+        if (!sameVideo) showMedia();
+      }
+      renderSongList();
+    },
+    remove: (id) => {
+      songs = songs.filter((x) => x.id !== id);
+      saveSongs();
+      deleteVideo(id);
+      if (song?.id === id) songs.length ? openSong(songs[0]) : newSong();
+      else renderSongList();
+    },
   });
 
   initGame({ media, getSong: () => song, beforeStart: () => stopListening() });

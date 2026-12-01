@@ -9,6 +9,8 @@ A small web app for learning guitar chords fast, and (coming soon) playing along
 - **Chord changes**: the one-minute changes exercise, with your best score saved per chord pair.
 - **Fretboard**: the whole neck with every note labelled. Tap a fret to hear it, light up every C (or any note), and quiz yourself with "Find the note".
 - **Play along**: choose a video from your phone or computer (for example an Instagram tutorial you saved) and the chords are found automatically. As it plays, a full guitar neck lights up the exact strings and frets to play, with the next chord shown faintly. For riffs, tap single notes onto the neck at the right moment. Uploaded videos stay in your browser (IndexedDB), nothing is sent anywhere.
+- **Play it** (game): press 🎮 in Play along. The song's chords and notes scroll toward a line, you play them on your guitar, and the microphone checks each one: Perfect, Good or Missed, with streaks and a best score per song. "Wait for me" pauses the video until you play the right thing.
+- **Sync**: sign in with Google to see the same songs on your phone and computer (Firebase, set in `js/firebase-config.js`). Song names, chords, notes and timings sync; uploaded video files stay on the device they were picked on.
 - **Play along with YouTube**: paste a YouTube link, press **Listen & detect chords**, share the tab's audio and play the video. Chords are detected in your browser as the song plays and shown with diagrams (current and next chord). Songs are saved, so the second time through the chords appear right on cue. You can fix any chord by hand.
 
 ## How chord detection works
