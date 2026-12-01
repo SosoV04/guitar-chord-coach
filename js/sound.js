@@ -41,3 +41,10 @@ export function strum(chord) {
     n++;
   });
 }
+
+// Plays one note (MIDI number), e.g. when you tap a fret on the neck.
+export function playNote(midi) {
+  ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === "suspended") ctx.resume();
+  pluck(440 * Math.pow(2, (midi - 69) / 12), ctx.currentTime + 0.02, 1.6);
+}

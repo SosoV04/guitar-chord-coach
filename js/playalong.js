@@ -1,7 +1,11 @@
-// Play-along view: a YouTube player plus a chord timeline that follows the video.
+// Play-along view: a video (uploaded file or YouTube) plus a chord/note timeline that follows it,
+// shown as chord boxes and as highlights on a full guitar neck.
 import { CHORDS, findChord } from "./chords.js";
-import { ChordDetector, getTabAudio, getMicAudio } from "./detect.js";
+import { ChordDetector, getTabAudio, getMicAudio, analyzeAudioFile } from "./detect.js";
 import { chordSVG } from "./diagram.js";
+import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
+import { playNote } from "./sound.js";
+import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "songs";
@@ -13,13 +17,32 @@ function loadSongs() {
 function saveSongs() {
   try { localStorage.setItem(STORE, JSON.stringify(songs)); } catch { /* ignore */ }
 }
+const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
 let songs = loadSongs();
 let song = null; // the song being edited / played
-let player = null;
+let player = null; // YouTube player
 let playerReady = false;
 let selected = -1; // index of selected timeline chip
 let lastActive = -2;
+let fileUrl = null; // object URL of the uploaded video being shown
+
+// A song's video is either a YouTube id (song.videoId) or an uploaded file (song.file = { name }).
+const isFile = () => !!song?.file;
+const video = () => $("pa-video");
+
+// ---------- one interface over both kinds of player ----------
+const media = {
+  ready: () => (isFile() ? video().readyState >= 1 : playerReady),
+  time: () => (isFile() ? video().currentTime : playerReady && player.getCurrentTime ? player.getCurrentTime() : 0),
+  playing: () => (isFile() ? !video().paused && !video().ended : playerReady && player.getPlayerState?.() === 1),
+  seek: (t) => { if (isFile()) video().currentTime = t; else if (playerReady) player.seekTo(t, true); },
+  play: () => { if (isFile()) video().play().catch(() => {}); else if (playerReady) player.playVideo(); },
+  pause: () => { if (isFile()) video().pause(); else if (playerReady) player.pauseVideo(); },
+  rate: (r) => { video().playbackRate = r; if (playerReady) player.setPlaybackRate(r); },
+};
+const now = () => media.time();
 
 // ---------- helpers ----------
 export function parseVideoId(text) {
@@ -38,11 +61,12 @@ export function parseVideoId(text) {
 }
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const now = () => (playerReady && player.getCurrentTime ? player.getCurrentTime() : 0);
 
-function diagramFor(name, size) {
-  const c = findChord(name);
-  return c ? chordSVG(c, { size }) : `<div class="nodiagram">No diagram for ${esc(name)} yet</div>`;
+// Timeline entries: { t, name } for a chord, { t, name, note: { s, f } } for a single note.
+function diagramFor(entry, size) {
+  if (entry.note) return `<div class="note-callout">♪ ${describeNote(entry.note.s, entry.note.f)}</div>`;
+  const c = findChord(entry.name);
+  return c ? chordSVG(c, { size }) : `<div class="nodiagram">No diagram for ${esc(entry.name)} yet</div>`;
 }
 
 // ---------- YouTube player ----------
@@ -59,12 +83,13 @@ function loadYouTubeAPI() {
   return apiPromise;
 }
 
-async function showVideo(videoId) {
-  $("pa-empty").hidden = !!videoId;
-  if (!videoId) {
-    if (player) { player.destroy(); player = null; playerReady = false; }
-    return;
-  }
+function destroyYouTube() {
+  if (player) { player.destroy(); player = null; playerReady = false; }
+}
+
+async function showYouTube(videoId) {
+  if (!videoId) { destroyYouTube(); return; }
+  $("pa-empty").hidden = true;
   try {
     await loadYouTubeAPI();
   } catch {
@@ -76,8 +101,7 @@ async function showVideo(videoId) {
     player.cueVideoById(videoId);
     return;
   }
-  if (player) player.destroy();
-  playerReady = false;
+  destroyYouTube();
   player = new YT.Player("pa-player", {
     videoId,
     playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
@@ -94,6 +118,76 @@ async function showVideo(videoId) {
   });
 }
 
+// ---------- uploaded video ----------
+function clearFileVideo() {
+  const v = video();
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+  v.hidden = true;
+  if (fileUrl) { URL.revokeObjectURL(fileUrl); fileUrl = null; }
+  $("pa-wrap").classList.remove("file");
+  $("pa-wrap").style.aspectRatio = "";
+  document.querySelector(".pa-layout").classList.remove("portrait");
+}
+
+function playFile(blob) {
+  clearFileVideo();
+  fileUrl = URL.createObjectURL(blob);
+  const v = video();
+  v.src = fileUrl;
+  v.hidden = false;
+  v.playbackRate = Number($("pa-speed").value);
+  $("pa-wrap").classList.add("file");
+  $("pa-empty").hidden = true;
+}
+
+async function showFile() {
+  const id = song.id;
+  const blob = await loadVideo(id);
+  if (song.id !== id) return; // switched songs while loading
+  if (blob) { playFile(blob); return; }
+  $("pa-empty").hidden = false;
+  $("pa-empty").innerHTML = `This song's video (${esc(song.file.name)}) isn't saved on this device.<br>Tap “📁 Choose a video” and pick it again. Your chords are kept.`;
+}
+
+function showMedia() {
+  stopListening();
+  $("pa-empty").textContent = "Choose a video or paste a YouTube link to start.";
+  if (isFile()) {
+    destroyYouTube();
+    showFile();
+  } else {
+    clearFileVideo();
+    $("pa-empty").hidden = !!song.videoId;
+    showYouTube(song.videoId);
+  }
+  updateDetectHelp();
+}
+
+async function useFile(file) {
+  const fresh = !song.videoId && !song.file && !song.chords.length;
+  if (!fresh) newSong();
+  song.file = { name: file.name, size: file.size };
+  song.videoId = "";
+  if (!song.title || song.title === "Untitled song") {
+    song.title = file.name.replace(/\.[^.]+$/, "") || "Untitled song";
+    $("pa-title").value = song.title;
+  }
+  persist();
+  stopListening();
+  destroyYouTube();
+  playFile(file);
+  updateDetectHelp();
+  $("pa-url").value = "";
+  try {
+    await saveVideo(song.id, file);
+  } catch {
+    $("pa-status").textContent = "Couldn't keep a copy of the video on this device (not enough space?). It works now, but you'll need to choose it again next time.";
+  }
+  findChordsInFile(file);
+}
+
 // ---------- songs ----------
 function persist() {
   if (!song) return;
@@ -106,7 +200,7 @@ function persist() {
 function renderSongList() {
   const sel = $("pa-songs");
   sel.innerHTML = songs.length
-    ? songs.map((s) => `<option value="${s.id}">${esc(s.title || "Untitled song")}</option>`).join("")
+    ? songs.map((s) => `<option value="${s.id}">${s.file ? "📁 " : ""}${esc(s.title || "Untitled song")}</option>`).join("")
     : `<option value="">No saved songs yet</option>`;
   if (song && songs.some((s) => s.id === song.id)) sel.value = song.id;
   $("pa-delete").hidden = !(song && songs.some((s) => s.id === song.id));
@@ -118,10 +212,11 @@ function openSong(s) {
   lastActive = -2;
   $("pa-title").value = s.title === "Untitled song" ? "" : s.title;
   $("pa-url").value = s.videoId ? `https://www.youtube.com/watch?v=${s.videoId}` : "";
+  $("pa-status").textContent = "";
   try { localStorage.setItem("current-song", s.id); } catch { /* ignore */ }
   renderSongList();
   renderTimeline();
-  showVideo(s.videoId);
+  showMedia();
 }
 
 function newSong() {
@@ -137,31 +232,74 @@ function activeIndex(t) {
   return idx;
 }
 
+function chipLabel(c) {
+  return c.note ? `♪ ${esc(c.name)}` : esc(c.name);
+}
+
 function renderTimeline() {
   const tl = $("pa-timeline");
   if (!song.chords.length) {
-    tl.innerHTML = `<p class="muted">No chords yet. Press “Listen &amp; detect chords”, then play the video.</p>`;
+    tl.innerHTML = `<p class="muted">No chords yet. ${isFile() ? "Press “🎧 Find the chords”." : "Press “Listen &amp; detect chords”, then play the video."}</p>`;
   } else {
     tl.innerHTML = song.chords.map((c, i) =>
-      `<button class="chip${i === selected ? " selected" : ""}" data-i="${i}"><b>${esc(c.name)}</b><small>${fmt(c.t)}</small></button>`
+      `<button class="chip${i === selected ? " selected" : ""}${c.note ? " note" : ""}" data-i="${i}"><b>${chipLabel(c)}</b><small>${fmt(c.t)}</small></button>`
     ).join("");
   }
   $("pa-nudge").hidden = selected < 0;
   if (selected >= 0) {
     const c = song.chords[selected];
-    $("pa-sel-label").textContent = `${c.name} at ${fmt(c.t)}`;
+    $("pa-sel-label").textContent = `${c.note ? "Note " : ""}${c.name} at ${fmt(c.t)}`;
   }
   lastActive = -2;
   update(true);
 }
 
-function addChord(name, t = now()) {
-  name = name.trim();
-  if (!name) return;
-  song.chords.push({ t: Math.round(t * 100) / 100, name });
+function addEntry(entry) {
+  song.chords.push({ ...entry, t: Math.round(entry.t * 100) / 100 });
   song.chords.sort((a, b) => a.t - b.t);
   persist();
   renderTimeline();
+}
+function addChord(name, t = now()) {
+  name = name.trim();
+  if (name) addEntry({ t, name });
+}
+
+// ---------- the neck ----------
+function renderNeck(cur, next) {
+  const labels = $("pa-labels").value;
+  const flip = $("pa-flip").checked;
+  const opts = { labels, flip };
+  let steps = "";
+  let title = "Where to put your fingers";
+  if (cur?.note) {
+    opts.marks = [{ s: cur.note.s, f: cur.note.f, cls: "now", text: cur.name }];
+    title = `Play the note ${cur.name}`;
+    steps = `<li>${describeNote(cur.note.s, cur.note.f)}</li>`;
+  } else if (cur) {
+    const shape = findChord(cur.name);
+    if (shape) {
+      opts.chord = shape;
+      title = `Play ${cur.name}`;
+      steps = describeChord(shape);
+    } else {
+      title = `${cur.name}: no shape for this chord yet`;
+    }
+  }
+  if (next?.note) opts.marks = [...(opts.marks ?? []), { s: next.note.s, f: next.note.f, cls: "ghost", text: "" }];
+  else if (next) opts.ghost = findChord(next.name) ?? null;
+
+  $("pa-neck-title").textContent = title;
+  $("pa-board").innerHTML = fretboardSVG(opts);
+  $("pa-steps").innerHTML = steps;
+
+  // on a narrow screen, scroll so the highlighted frets are visible
+  const frets = cur?.note ? [cur.note.f] : (opts.chord?.frets ?? []).filter((f) => f > 0);
+  const box = $("pa-board");
+  if (box.scrollWidth > box.clientWidth) {
+    const lo = frets.length ? Math.min(...frets) : 0;
+    box.scrollLeft = Math.max(0, fretPosition(Math.max(0, lo - 1)) * box.scrollWidth - 40);
+  }
 }
 
 // ---------- now / next display, called every frame ----------
@@ -169,16 +307,17 @@ function update(force = false) {
   if (!song) return;
   const t = now();
   const i = activeIndex(t);
-  const nextChord = song.chords[i + 1];
-  $("pa-next-in").textContent = nextChord && playerReady ? `in ${Math.max(0, nextChord.t - t).toFixed(1)}s` : "";
+  const nextEntry = song.chords[i + 1];
+  $("pa-next-in").textContent = nextEntry && media.ready() ? `in ${Math.max(0, nextEntry.t - t).toFixed(1)}s` : "";
   if (i === lastActive && !force) return;
   lastActive = i;
 
   const cur = song.chords[i];
   $("pa-now-name").textContent = cur ? cur.name : "–";
-  $("pa-now-diagram").innerHTML = cur ? diagramFor(cur.name, 170) : "";
-  $("pa-next-name").textContent = nextChord ? nextChord.name : "–";
-  $("pa-next-diagram").innerHTML = nextChord ? diagramFor(nextChord.name, 120) : "";
+  $("pa-now-diagram").innerHTML = cur ? diagramFor(cur, 170) : "";
+  $("pa-next-name").textContent = nextEntry ? nextEntry.name : "–";
+  $("pa-next-diagram").innerHTML = nextEntry ? diagramFor(nextEntry, 120) : "";
+  renderNeck(cur, nextEntry);
 
   document.querySelectorAll("#pa-timeline .chip").forEach((el) => el.classList.toggle("active", Number(el.dataset.i) === i));
   const activeEl = document.querySelector(`#pa-timeline .chip[data-i="${i}"]`);
@@ -194,12 +333,13 @@ function loop() {
 
 // ---------- automatic detection ----------
 let detector = null;
-const isPlaying = () => playerReady && player.getPlayerState?.() === 1;
+let analysing = false;
 
 function addDetected(name, t) {
-  // replace anything already on the timeline close to this moment (re-detecting a section)
-  song.chords = song.chords.filter((c) => Math.abs(c.t - t) >= 1);
-  const before = song.chords.filter((c) => c.t < t).pop();
+  // replace chords already on the timeline close to this moment (re-detecting a section);
+  // notes you added by hand are kept
+  song.chords = song.chords.filter((c) => c.note || Math.abs(c.t - t) >= 1);
+  const before = song.chords.filter((c) => c.t < t && !c.note).pop();
   if (before && before.name === name) return;
   song.chords.push({ t: Math.round(t * 100) / 100, name, auto: true });
   song.chords.sort((a, b) => a.t - b.t);
@@ -207,60 +347,147 @@ function addDetected(name, t) {
   renderTimeline();
 }
 
+function updateDetectHelp() {
+  const file = isFile();
+  $("pa-listen").textContent = file ? "🎧 Find the chords" : "🎧 Listen & detect chords";
+  $("pa-mic").hidden = file || !!detector;
+  $("pa-detect-help").innerHTML = file
+    ? "Chords are found automatically when you choose a video. Press the button to run it again (for example after clearing the chords)."
+    : "Press the button below. In the box that pops up, choose <b>this tab</b> and switch on <b>Also share tab audio</b>. Then play the video. Chords appear as the song plays and are saved, so next time they show up right on cue.";
+}
+
 function setListening(on) {
   $("pa-listen").hidden = on;
-  $("pa-mic").hidden = on;
+  $("pa-mic").hidden = on || isFile();
   $("pa-stop").hidden = !on;
 }
 
 function stopListening(message = "") {
-  detector?.stop();
+  if (!detector) return;
+  detector.stop();
   detector = null;
   setListening(false);
   $("pa-status").textContent = message;
 }
 
-async function startListening(useMic) {
-  if (!song.videoId) { $("pa-status").textContent = "Load a YouTube video first."; return; }
-  let stream;
+// Reads the whole soundtrack at once. Falls back to listening while it plays if the
+// browser can't decode this file's audio.
+async function findChordsInFile(file) {
+  if (analysing) return;
+  if (!file) file = await loadVideo(song.id);
+  if (!file) { $("pa-status").textContent = "Choose the video again first."; return; }
+  const forSong = song;
+  analysing = true;
+  $("pa-listen").disabled = true;
+  $("pa-progress").hidden = false;
+  const bar = $("pa-progress").firstElementChild;
+  $("pa-status").textContent = "Finding the chords…";
   try {
-    if (!useMic && !navigator.mediaDevices?.getDisplayMedia) throw new Error("unsupported");
-    stream = useMic ? await getMicAudio() : await getTabAudio();
-  } catch (err) {
-    const msg = err.message === "no-audio"
-      ? "No sound was shared. Try again and switch on “Also share tab audio”."
-      : err.message === "unsupported"
-        ? "This browser can't share tab audio. Use Chrome or Edge, or press “Use microphone instead”."
-        : err.name === "NotAllowedError" ? "Sharing was cancelled." : `Couldn't start listening (${err.message}).`;
-    $("pa-status").textContent = msg;
-    return;
+    const found = await analyzeAudioFile(file, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
+    if (song !== forSong) return;
+    // replace earlier automatic chords; keep anything added by hand
+    song.chords = song.chords.filter((c) => c.note || !c.auto)
+      .concat(found.map((c) => ({ t: Math.round(c.t * 100) / 100, name: c.name, auto: true })))
+      .sort((a, b) => a.t - b.t);
+    persist();
+    renderTimeline();
+    $("pa-status").textContent = found.length
+      ? `Found ${found.length} chord change${found.length === 1 ? "" : "s"}. Press play and follow the neck. Fix any that look wrong below.`
+      : "I couldn't hear clear chords in this video (lots of talking or single notes?). You can tap them in by hand below.";
+  } catch {
+    if (song !== forSong) return;
+    $("pa-status").textContent = "This browser can't read the sound from this file directly, so I'll listen while it plays instead. Press play.";
+    startListening(false);
+  } finally {
+    analysing = false;
+    $("pa-listen").disabled = false;
+    $("pa-progress").hidden = true;
+    bar.style.width = "0";
   }
-  detector = new ChordDetector({
-    getTime: now,
-    isPlaying,
-    onChord: addDetected,
-    onFrame: (name, score, playing) => {
-      $("pa-status").textContent = !playing
-        ? "Listening. Press play on the video."
-        : name ? `Listening… hearing ${name}` : "Listening… no clear chord right now";
-    },
-  });
-  stream.getTracks().forEach((tr) => tr.addEventListener("ended", () => stopListening("Stopped listening.")));
-  await detector.start(stream);
+}
+
+// The uploaded video's own sound, routed through the Web Audio API (created once, on a tap).
+let elementAudio = null;
+function videoAudioNode() {
+  if (!elementAudio) {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const node = ctx.createMediaElementSource(video());
+    node.connect(ctx.destination); // keep the video audible
+    elementAudio = { ctx, node };
+  }
+  return elementAudio;
+}
+
+async function startListening(useMic) {
+  if (!song.videoId && !isFile()) { $("pa-status").textContent = "Choose a video or load a YouTube link first."; return; }
+  const onFrame = (name, score, playing) => {
+    $("pa-status").textContent = !playing
+      ? "Listening. Press play on the video."
+      : name ? `Listening… hearing ${name}` : "Listening… no clear chord right now";
+  };
+  detector = new ChordDetector({ getTime: now, isPlaying: media.playing, onChord: addDetected, onFrame });
+
+  if (isFile() && !useMic) {
+    try {
+      const { ctx, node } = videoAudioNode();
+      await detector.startNode(ctx, node);
+    } catch (err) {
+      detector = null;
+      $("pa-status").textContent = `Couldn't listen to this video (${err.message}).`;
+      return;
+    }
+  } else {
+    let stream;
+    try {
+      if (!useMic && !navigator.mediaDevices?.getDisplayMedia) throw new Error("unsupported");
+      stream = useMic ? await getMicAudio() : await getTabAudio();
+    } catch (err) {
+      detector = null;
+      const msg = err.message === "no-audio"
+        ? "No sound was shared. Try again and switch on “Also share tab audio”."
+        : err.message === "unsupported"
+          ? "This browser can't share tab audio. Use Chrome or Edge, or press “Use microphone instead”."
+          : err.name === "NotAllowedError" ? "Sharing was cancelled." : `Couldn't start listening (${err.message}).`;
+      $("pa-status").textContent = msg;
+      return;
+    }
+    stream.getTracks().forEach((tr) => tr.addEventListener("ended", () => stopListening("Stopped listening.")));
+    await detector.start(stream);
+  }
   setListening(true);
   $("pa-status").textContent = "Listening. Press play on the video.";
-  if (playerReady && !isPlaying()) player.playVideo();
+  if (media.ready() && !media.playing()) media.play();
 }
 
 // ---------- wiring ----------
 export function initPlayAlong() {
   $("pa-palette").innerHTML = CHORDS.map((c) => `<button type="button" data-chord="${c.name}">${c.name}</button>`).join("");
 
-  $("pa-listen").addEventListener("click", () => startListening(false));
+  $("pa-labels").value = pref("pa-labels", "off");
+  $("pa-flip").checked = pref("fb-flip", "0") === "1";
+  $("pa-labels").addEventListener("change", () => { setPref("pa-labels", $("pa-labels").value); update(true); });
+  $("pa-flip").addEventListener("change", () => { setPref("fb-flip", $("pa-flip").checked ? "1" : "0"); update(true); });
+
+  // tapping the neck: hear the note, or (in tap mode) add it to the timeline
+  $("pa-board").addEventListener("click", (e) => {
+    const hit = e.target.closest("[data-s]");
+    if (!hit) return;
+    const s = Number(hit.dataset.s), f = Number(hit.dataset.f);
+    playNote(midiAt(s, f));
+    if ($("pa-tapnotes").checked) addEntry({ t: now(), name: noteAt(s, f), note: { s, f } });
+  });
+
+  $("pa-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) useFile(file);
+  });
+
+  $("pa-listen").addEventListener("click", () => (isFile() ? findChordsInFile() : startListening(false)));
   $("pa-mic").addEventListener("click", () => startListening(true));
   $("pa-stop").addEventListener("click", () => stopListening("Stopped listening. Your chords are saved."));
   $("pa-clear").addEventListener("click", () => {
-    if (!song.chords.length || !confirm("Remove all chords from this song?")) return;
+    if (!song.chords.length || !confirm("Remove all chords and notes from this song?")) return;
     song.chords = [];
     selected = -1;
     persist();
@@ -272,18 +499,27 @@ export function initPlayAlong() {
     const id = parseVideoId($("pa-url").value);
     if (!id) { $("pa-url").setCustomValidity("That doesn't look like a YouTube link"); $("pa-url").reportValidity(); return; }
     $("pa-url").setCustomValidity("");
-    if (song.videoId && song.videoId !== id && song.chords.length) {
-      newSong(); // keep the old song's chords; start a fresh song for the new video
+    if ((song.videoId && song.videoId !== id) || song.file) {
+      if (song.chords.length || song.file) newSong(); // keep the old song; start a fresh one for the new video
       $("pa-url").value = `https://www.youtube.com/watch?v=${id}`;
     }
     song.videoId = id;
     persist();
-    showVideo(id);
+    showMedia();
   });
   $("pa-url").addEventListener("input", () => $("pa-url").setCustomValidity(""));
 
   $("pa-title").addEventListener("input", () => { song.title = $("pa-title").value.trim() || "Untitled song"; persist(); });
-  $("pa-speed").addEventListener("change", () => { if (playerReady) player.setPlaybackRate(Number($("pa-speed").value)); });
+  $("pa-speed").addEventListener("change", () => media.rate(Number($("pa-speed").value)));
+
+  // portrait videos (like Instagram reels) get a tall frame instead of a letterbox
+  video().addEventListener("loadedmetadata", () => {
+    const v = video();
+    if (v.videoWidth && v.videoHeight) $("pa-wrap").style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+    document.querySelector(".pa-layout").classList.toggle("portrait", v.videoHeight > v.videoWidth);
+    v.playbackRate = Number($("pa-speed").value);
+  });
+  video().addEventListener("seeked", () => update(true));
 
   $("pa-songs").addEventListener("change", () => {
     const s = songs.find((x) => x.id === $("pa-songs").value);
@@ -291,6 +527,7 @@ export function initPlayAlong() {
   });
   $("pa-new").addEventListener("click", newSong);
   $("pa-delete").addEventListener("click", () => {
+    if (song.file) deleteVideo(song.id);
     songs = songs.filter((s) => s.id !== song.id);
     saveSongs();
     songs.length ? openSong(songs[0]) : newSong();
@@ -319,7 +556,7 @@ export function initPlayAlong() {
     if (!chip) return;
     const i = Number(chip.dataset.i);
     selected = selected === i ? -1 : i;
-    if (playerReady) player.seekTo(song.chords[i].t, true);
+    media.seek(song.chords[i].t);
     renderTimeline();
   });
   $("pa-nudge").addEventListener("click", (e) => {
@@ -364,12 +601,12 @@ export function initPlayAlong() {
     e.target.value = "";
   });
 
-  // keyboard: typing a chord name's first letter isn't reliable, so just space = play/pause
+  // space = play/pause
   document.addEventListener("keydown", (e) => {
-    if (document.getElementById("playalong").hidden || !playerReady) return;
-    if (e.code === "Space" && !["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(e.target.tagName)) {
+    if (document.getElementById("playalong").hidden || !media.ready()) return;
+    if (e.code === "Space" && !["INPUT", "SELECT", "TEXTAREA", "BUTTON", "VIDEO"].includes(e.target.tagName)) {
       e.preventDefault();
-      player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
+      media.playing() ? media.pause() : media.play();
     }
   });
 
