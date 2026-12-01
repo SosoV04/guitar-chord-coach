@@ -6,7 +6,7 @@ import { chordSVG } from "./diagram.js";
 import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
 import { playNote } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
-import { initGame, stopGame } from "./game.js";
+import { initGame, stopGame, refreshGame } from "./game.js";
 import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
@@ -304,6 +304,7 @@ function chipLabel(c) {
 }
 
 function renderTimeline() {
+  refreshGame();
   const tl = $("pa-timeline");
   if (!song.chords.length) {
     tl.innerHTML = `<p class="muted">No chords yet. ${isFile() ? "Press “🎧 Find the chords”." : "Press “Listen &amp; detect chords”, then play the video."}</p>`;
@@ -450,7 +451,8 @@ async function findChordsInFile(file) {
   const bar = $("pa-progress").firstElementChild;
   $("pa-status").textContent = "Finding the chords…";
   try {
-    const found = await analyzeAudioFile(file, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
+    const { chords: found, strums } = await analyzeAudioFile(file, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
+    forSong.strums = strums;
     if (song !== forSong) return;
     // replace earlier automatic chords; keep anything added by hand
     song.chords = song.chords.filter((c) => c.note || !c.auto)
