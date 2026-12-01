@@ -3,7 +3,7 @@
 // protected by row-level security. Videos you upload are NOT synced: they stay on their device.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./sync-config.js";
 
-const SDK = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
+const SDK = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
 const $ = (id) => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
