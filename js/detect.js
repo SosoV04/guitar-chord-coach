@@ -320,7 +320,7 @@ export async function analyzeAudioFile(file, onProgress = () => {}) {
   const steady = out.filter((c, i) => !out[i + 1] || out[i + 1].t - c.t >= 1);
   const chords = steady.filter((c, i) => i === 0 || c.name !== steady[i - 1].name);
   await new Promise((r) => setTimeout(r, 0));
-  return { chords, strums: findStrums(mono, sr) };
+  return { chords, strums: findStrums(mono, sr), duration };
 }
 
 // Ask the browser for this tab's audio (Chrome/Edge) or fall back to the microphone.

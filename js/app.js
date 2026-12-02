@@ -3,7 +3,7 @@ import { chordSVG } from "./diagram.js";
 import { strum } from "./sound.js";
 import { initPlayAlong, getSongs, openSongById, startNewSong, renameSong } from "./playalong.js";
 import { initLibrary } from "./library.js";
-import { stopGame } from "./game.js";
+import { openGameView, closeGameView } from "./game.js";
 import { initNeck } from "./neck.js";
 
 const $ = (id) => document.getElementById(id);
@@ -18,15 +18,17 @@ function save(key, value) {
 
 // ---------- tabs ----------
 const tabs = document.querySelectorAll(".tabs button");
+// "Play it" (game) shares the video player with Play along, so it's the same section in game mode
 function show(view) {
-  if (view !== "playalong") stopGame();
+  const section = view === "game" ? "playalong" : view;
+  if (view !== "game") closeGameView();
   tabs.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
-  document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== view));
+  document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== section));
+  if (view === "game") openGameView();
   save("view", view);
   document.dispatchEvent(new CustomEvent("view-shown", { detail: view }));
 }
 tabs.forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
-show(load("view", "library"));
 
 // ---------- chord library ----------
 function renderLibrary() {
@@ -162,5 +164,9 @@ $("chg-save").addEventListener("click", () => {
   renderPair();
 });
 initPlayAlong();
-initLibrary({ songs: getSongs, rename: renameSong, newSong: startNewSong, show, open: (id, play) => { show("playalong"); openSongById(id, play); } });
+$("gm-open").addEventListener("click", () => { show("game"); window.scrollTo({ top: 0 }); });
+$("gm-close").addEventListener("click", () => show("playalong"));
+$("gm-to-pa").addEventListener("click", () => { show("playalong"); $("pa-detect").scrollIntoView({ behavior: "smooth", block: "center" }); });
+initLibrary({ songs: getSongs, rename: renameSong, newSong: startNewSong, show, open: (id, play) => { openSongById(id); show(play ? "game" : "playalong"); window.scrollTo({ top: 0 }); } });
+show(load("view", "songs"));
 initNeck();

@@ -4,6 +4,7 @@
 import { getMicAudio, chromaFromSpectrum, matchChord, hearsChord, loudestNote, strongNotes } from "./detect.js";
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
 import { findChord } from "./chords.js";
+import { readiness } from "./readiness.js";
 
 const $ = (id) => document.getElementById(id);
 const PPS = 170;          // pixels per second the tab moves
@@ -340,8 +341,8 @@ function finish() {
 
 async function start() {
   const song = api.getSong();
-  if (!song.chords.length) { message("This song has no chords yet. Find or add some first.", "miss"); return; }
-  if (!api.media.ready()) { message("Choose a video first.", "miss"); return; }
+  if (readiness(song).state === "empty") { renderReady(); return; }
+  if (!api.media.ready()) { message("This song's video isn't loaded yet. Wait a moment, or open it in Play along.", "miss"); return; }
   api.beforeStart();
   $("gm-go").disabled = true;
   $("gm-go").textContent = "Playing…";
@@ -379,12 +380,55 @@ function stop() {
   closeMic();
 }
 
-function close() {
-  stop();
+// ---------- the Play it tab ----------
+function renderReady() {
+  const r = readiness(api.getSong());
+  $("gm-ready").hidden = r.state === "ready";
+  $("gm-ready").className = `game-ready ${r.state}`;
+  $("gm-ready-text").innerHTML = r.state === "empty"
+    ? `<b>⚠️ ${r.text}</b><br>Open it in <b>Play along</b> and let it listen to the whole video (uploaded videos are read automatically), or import a tab for it.`
+    : r.state === "partial"
+      ? `<b>⚠️ ${r.text}</b><br>Go back to <b>Play along</b> and keep listening until the end, or import a tab. You can still press Start to play what's there.`
+      : "";
+  $("gm-go").disabled = r.state === "empty" || (run && !run.done);
+  if (!run || run.done) $("gm-go").textContent = r.state === "partial" ? "▶ Play anyway" : run?.done ? "▶ Play again" : "▶ Start";
+}
+
+function resetScoreboard() {
+  $("gm-best").textContent = load("game-best", {})[api.getSong()?.id] ?? "–";
+  $("gm-results").hidden = true;
+  $("gm-score").textContent = "0";
+  $("gm-streak").textContent = "0";
+  $("gm-fill").style.width = "0";
+  document.querySelectorAll("#gm .star").forEach((el) => el.classList.remove("on"));
+}
+
+// called when the Play it tab is shown
+export function openGameView() {
+  document.getElementById("playalong").classList.add("gaming");
+  $("gm").hidden = false;
+  $("gm-launch").hidden = true;
+  resetScoreboard();
+  renderReady();
+  message(readiness(api.getSong()).state === "empty" ? "" : "Press Start, then play along on your guitar. I'll listen.", "info");
+  view = null;
+  if (!open) { open = true; requestAnimationFrame(frame); }
+}
+
+// called when leaving the Play it tab
+export function closeGameView() {
+  if (!api) return;
+  if (open || run) stop();
   open = false;
   document.getElementById("playalong").classList.remove("gaming");
   $("gm").hidden = true;
   $("gm-launch").hidden = false;
+}
+
+// a different song was opened: stop any game in progress, keep the tab open
+export function stopRun() {
+  if (!api || !run) return;
+  stop();
 }
 
 export function initGame(opts) {
@@ -392,34 +436,14 @@ export function initGame(opts) {
   $("gm-wait").checked = load("game-wait", false);
   $("gm-wait").addEventListener("change", () => save("game-wait", $("gm-wait").checked));
   $("gm-sound").addEventListener("change", () => { if (run && !run.done) api.media.mute(!$("gm-sound").checked); });
-
-  $("gm-open").addEventListener("click", () => {
-    document.getElementById("playalong").classList.add("gaming");
-    $("gm").hidden = false;
-    $("gm-launch").hidden = true;
-    $("gm-best").textContent = load("game-best", {})[api.getSong().id] ?? "–";
-    $("gm-results").hidden = true;
-    $("gm-score").textContent = "0";
-    $("gm-streak").textContent = "0";
-    $("gm-fill").style.width = "0";
-    document.querySelectorAll("#gm .star").forEach((el) => el.classList.remove("on"));
-    $("gm-go").textContent = "▶ Start";
-    $("gm-go").disabled = false;
-    message("Press Start, then play along on your guitar. I'll listen.", "info");
-    view = null;
-    if (!open) { open = true; requestAnimationFrame(frame); }
-    $("gm").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-  $("gm-close").addEventListener("click", close);
   $("gm-go").addEventListener("click", start);
+  $("gm-import").addEventListener("click", () => document.getElementById("pa-tabfile").click());
+  // gm-open, gm-close and gm-to-pa switch tabs; app.js wires those
 }
 
-// switching songs or tabs ends a game
-export function stopGame() {
-  if (api && open) close();
-}
-
-// the song's chords changed (edited, synced): redraw the tab
+// the song changed (opened, edited, synced): redraw the tab and re-check if it's playable
 export function refreshGame() {
-  if (open && !run) view = null;
+  if (!open) return;
+  if (!run || run.done) { view = null; resetScoreboard(); }
+  renderReady();
 }

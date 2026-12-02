@@ -6,7 +6,8 @@ import { chordSVG } from "./diagram.js";
 import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
 import { playNote } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
-import { initGame, stopGame, refreshGame } from "./game.js";
+import { initGame, stopRun, refreshGame } from "./game.js";
+import { coverage } from "./readiness.js";
 import { parseAnyTab, parseTextTab, tabEntries } from "./tab.js";
 import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
 
@@ -48,6 +49,7 @@ const media = {
   rate: (r) => { video().playbackRate = r; if (playerReady) player.setPlaybackRate(r); },
   mute: (on) => { video().muted = on; if (playerReady) on ? player.mute() : player.unMute(); },
   ended: () => (isFile() ? video().ended : playerReady && player.getPlayerState?.() === 0),
+  duration: () => (isFile() ? video().duration || 0 : playerReady && player.getDuration ? player.getDuration() || 0 : 0),
 };
 const now = () => media.time();
 
@@ -316,7 +318,7 @@ function renderSongList() {
 }
 
 function openSong(s) {
-  stopGame();
+  stopRun();
   song = s;
   selected = -1;
   lastActive = -2;
@@ -415,9 +417,46 @@ function renderNeck(cur, next) {
 }
 
 // ---------- now / next display, called every frame ----------
+// ---------- how much of the video has been listened to (for the game's "ready" check) ----------
+let lastHeardSave = 0;
+function markHeard(t) {
+  const d = media.duration();
+  if (d) song.duration = Math.round(d * 10) / 10;
+  const h = (song.heard ??= []);
+  const last = h[h.length - 1];
+  if (last && t >= last[0] - 0.5 && t <= last[1] + 1.5) last[1] = Math.max(last[1], Math.round(t * 10) / 10);
+  else h.push([Math.round(t * 10) / 10, Math.round(t * 10) / 10]);
+  if (h.length > 40) { // keep it small: merge overlapping stretches
+    h.sort((a, b) => a[0] - b[0]);
+    song.heard = h.reduce((out, cur) => {
+      const prev = out[out.length - 1];
+      if (prev && cur[0] <= prev[1] + 1) prev[1] = Math.max(prev[1], cur[1]); else out.push([...cur]);
+      return out;
+    }, []);
+  }
+  if (Date.now() - lastHeardSave > 5000) { lastHeardSave = Date.now(); persist(); }
+}
+
+let lastNote = "", lastCoverage = "";
+function updateHints() {
+  // tell people when a YouTube video is playing but nothing is being recorded
+  const c = coverage(song);
+  const capturing = !!detector || analysing;
+  const needsListening = song.videoId && !song.tab && (c === null ? !song.chords.length : c < 0.9);
+  const note = media.playing() && !capturing && needsListening
+    ? "⚠️ Not recording chords right now. Press “🎧 Listen & detect chords” below to capture them while the video plays."
+    : "";
+  if (note !== lastNote) { lastNote = note; videoNote(note); }
+  const cov = song.videoId && !song.tab && c !== null && c < 1
+    ? `Listened to ${Math.round(c * 100)}% of this video so far. ${c >= 0.9 ? "That's enough to play it in the game." : "Keep listening until the end to play it in the game."}`
+    : "";
+  if (cov !== lastCoverage) { lastCoverage = cov; $("pa-coverage").textContent = cov; }
+}
+
 function update(force = false) {
   if (!song) return;
   const t = now();
+  updateHints();
   const i = activeIndex(t);
   const nextEntry = song.chords[i + 1];
   $("pa-next-in").textContent = nextEntry && media.ready() ? `in ${Math.max(0, nextEntry.t - t).toFixed(1)}s` : "";
@@ -495,8 +534,10 @@ async function findChordsInFile(file) {
   const bar = $("pa-progress").firstElementChild;
   $("pa-status").textContent = "Finding the chords…";
   try {
-    const { chords: found, strums } = await analyzeAudioFile(file, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
+    const { chords: found, strums, duration } = await analyzeAudioFile(file, (p) => { bar.style.width = `${Math.round(p * 100)}%`; });
     forSong.strums = strums;
+    forSong.duration = Math.round(duration * 10) / 10;
+    forSong.heard = [[0, forSong.duration]]; // the whole soundtrack was read
     if (song !== forSong) return;
     // replace earlier automatic chords; keep anything added by hand
     song.chords = song.chords.filter((c) => c.note || !c.auto)
@@ -534,6 +575,7 @@ function videoAudioNode() {
 async function startListening(useMic) {
   if (!song.videoId && !isFile()) { $("pa-status").textContent = "Choose a video or load a YouTube link first."; return; }
   const onFrame = (name, score, playing) => {
+    if (playing) markHeard(now());
     $("pa-status").textContent = !playing
       ? "Listening. Press play on the video."
       : name ? `Listening… hearing ${name}` : "Listening… no clear chord right now";
@@ -585,12 +627,9 @@ export function renameSong(id, title) {
   if (song?.id === id) $("pa-title").value = s.title === "Untitled song" ? "" : s.title;
 }
 export function startNewSong() { if (song.videoId || song.file || song.chords.length) newSong(); }
-export function openSongById(id, play = false) {
+export function openSongById(id) {
   const s = songs.find((x) => x.id === id);
-  if (!s) return;
-  if (song !== s) openSong(s);
-  window.scrollTo({ top: 0 });
-  if (play) document.getElementById("gm-open").click();
+  if (s && song !== s) openSong(s);
 }
 
 // ---------- wiring ----------
