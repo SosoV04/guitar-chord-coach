@@ -1,7 +1,7 @@
 // Play-along view: a video (uploaded file or YouTube) plus a chord/note timeline that follows it,
 // shown as chord boxes and as highlights on a full guitar neck.
 import { CHORDS, findChord } from "./chords.js";
-import { ChordDetector, getTabAudio, getMicAudio, analyzeAudioFile } from "./detect.js";
+import { ChordDetector, getTabAudio, getMicAudio, analyzeAudioFile, chordsFromRecording } from "./detect.js";
 import { chordSVG } from "./diagram.js";
 import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
 import { playNote } from "./sound.js";
@@ -442,6 +442,7 @@ let lastNote = "", lastCoverage = "";
 function updateHints() {
   // tell people when a YouTube video is playing but nothing is being recorded
   const c = coverage(song);
+  if (detector && media.ended()) stopListening("Finished listening. Your chords are saved.");
   const capturing = !!detector || analysing;
   const needsListening = song.videoId && !song.tab && (c === null ? !song.chords.length : c < 0.9);
   const note = media.playing() && !capturing && needsListening
@@ -516,10 +517,28 @@ function setListening(on) {
 
 function stopListening(message = "") {
   if (!detector) return;
+  const rec = detector.recording(), forSong = detector.song;
   detector.stop();
   detector = null;
   setListening(false);
   $("pa-status").textContent = message;
+  if (rec && forSong) refineChords(rec, forSong);
+}
+
+// After listening: read everything that was heard again, the whole stretch at once and lined
+// up to the beat, which is more reliable than the moment-by-moment guesses made while playing.
+async function refineChords(rec, forSong) {
+  let found;
+  try { ({ chords: found } = await chordsFromRecording(rec)); } catch { return; }
+  if (!found.length) return;
+  const inside = (t) => rec.covered.some(([a, b]) => t >= a - 0.5 && t <= b + 0.5);
+  forSong.chords = forSong.chords.filter((c) => c.note || !c.auto || !inside(c.t))
+    .concat(found.map((c) => ({ t: Math.round(c.t * 100) / 100, name: c.name, auto: true })))
+    .sort((a, b) => a.t - b.t);
+  if (song !== forSong) { forSong.updatedAt = Date.now(); saveSongs(); pushSong(forSong); return; }
+  persist();
+  renderTimeline();
+  $("pa-status").textContent = "Lined the chords up to the beat. Fix any that look wrong below.";
 }
 
 // Reads the whole soundtrack at once. Falls back to listening while it plays if the
@@ -581,7 +600,8 @@ async function startListening(useMic) {
       ? "Listening. Press play on the video."
       : name ? `Listening… hearing ${name}` : "Listening… no clear chord right now";
   };
-  detector = new ChordDetector({ getTime: now, isPlaying: media.playing, onChord: addDetected, onFrame });
+  detector = new ChordDetector({ getTime: now, isPlaying: media.playing, getSpeed: media.speed, onChord: addDetected, onFrame });
+  detector.song = song;
 
   if (isFile() && !useMic) {
     try {
