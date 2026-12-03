@@ -18,5 +18,8 @@ A small web app for learning guitar chords fast, and (coming soon) playing along
 ## How chord detection works
 Everything runs in the browser (`js/detect.js`). For uploaded videos the soundtrack is decoded and analysed in one go, faster than real time. For YouTube, the tab's audio goes through an FFT, gets folded into a 12-note "chroma" profile, and is matched against major and minor chord templates. A chord is only added once it has held steady for about a second, which filters out talking and noise. It works best on songs where the guitar is clear; tutorial videos with a lot of talking will need a few fixes by hand.
 
+## How the game listens to you
+The game always knows what you should be playing, so it doesn't guess the chord from scratch (`js/hear.js`). It listens for the moment you strum or pick (a sudden jump above the room's background level, which it learns by itself), then looks at the sound *after* that strum only and compares it with what that chord shape, or that exact tab note, sounds like on a guitar, including each string's overtones. A chord counts if it's close to the shape and not closer to another chord in the song (A7 played as plain A is fine). That means a chord still ringing from before, talking, or the wrong chord doesn't score, and your timing comes from the strum itself. `node test/hear.test.mjs` plays simulated guitar into it (right, sloppy and wrong chords, talking, silence, riffs) and checks the verdicts.
+
 ## Running it
 It's a plain static site with no build step. Open it on GitHub Pages, or run `python3 -m http.server` in this folder and visit http://localhost:8000.

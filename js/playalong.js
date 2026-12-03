@@ -46,6 +46,7 @@ const media = {
   seek: (t) => { if (isFile()) video().currentTime = t; else if (playerReady) player.seekTo(t, true); },
   play: () => { if (isFile()) video().play().catch(() => {}); else if (playerReady) player.playVideo(); },
   pause: () => { if (isFile()) video().pause(); else if (playerReady) player.pauseVideo(); },
+  speed: () => Number($("pa-speed")?.value) || 1,
   rate: (r) => { video().playbackRate = r; if (playerReady) player.setPlaybackRate(r); },
   mute: (on) => { video().muted = on; if (playerReady) on ? player.mute() : player.unMute(); },
   ended: () => (isFile() ? video().ended : playerReady && player.getPlayerState?.() === 0),

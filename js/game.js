@@ -1,7 +1,8 @@
 // "Play it" game: the song scrolls past as guitar tab (six string lanes, fret numbers on the
 // strings, coloured by finger, strum arrows on top). You play along on your guitar and the
 // microphone checks whether you got each chord or note right and on time.
-import { getMicAudio, chromaFromSpectrum, matchChord, hearsChord, loudestNote, strongNotes } from "./detect.js";
+import { getMicAudio } from "./detect.js";
+import { AudioTape, OnsetTracker, Judge, spectrumOf, describe, TUNE } from "./hear.js";
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
 import { findChord } from "./chords.js";
 import { readiness } from "./readiness.js";
@@ -10,7 +11,6 @@ const $ = (id) => document.getElementById(id);
 const PPS = 170;          // pixels per second the tab moves
 const EARLY = 0.35;       // you can play a cue this many seconds before its time
 const PERFECT = 0.25;     // within this many seconds = Perfect
-const LATENCY = 0.17;     // the analyser looks ~0.35s back; a sound is heard about half that late
 const STARS = [0.5, 0.75, 0.92];
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
@@ -20,7 +20,8 @@ const FINGER = ["#d9d4cc", "#4aa8ff", "#5fd37a", "#ffd23f", "#ff7ab8"];
 const HIT = "#5fd37a", MISS = "#ff6b6b";
 
 let api;           // { media, getSong, beforeStart }
-let mic = null;    // { stream, ctx, analyser, buf, timer }
+let mic = null;    // { stream, ctx, analyser, buf, tape, onsets, timer }
+let judge = null;  // checks each strum against the cue (hear.js)
 let run = null;    // the game in progress
 let view = null;   // cues/strums shown on the tab (also before you press Start)
 let frameLevel = 0;
@@ -34,11 +35,14 @@ async function openMic() {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === "suspended") await ctx.resume();
   const analyser = ctx.createAnalyser();
-  analyser.fftSize = 16384;
-  analyser.smoothingTimeConstant = 0;
+  analyser.fftSize = 8192; // ~0.17 s of audio, so a late timer tick never loses any
   ctx.createMediaStreamSource(stream).connect(analyser);
-  mic = { stream, ctx, analyser, buf: new Float32Array(analyser.frequencyBinCount) };
-  mic.timer = setInterval(listen, 60);
+  mic = {
+    stream, ctx, analyser, buf: new Float32Array(analyser.fftSize),
+    tape: new AudioTape(ctx.sampleRate), onsets: new OnsetTracker(ctx.sampleRate),
+    last: null, nextCheck: 0, nextHear: 0,
+  };
+  mic.timer = setInterval(listen, 25);
   return mic;
 }
 
@@ -51,8 +55,6 @@ function closeMic() {
 }
 
 // ---------- cues ----------
-const matches = (cue, frame) => (cue.notes ? strongNotes(frame).some((pc) => cue.pcs.has(pc)) : hearsChord(frame, cue.name));
-
 function buildView(song) {
   const entries = [...song.chords].sort((x, y) => x.t - y.t);
   const cues = [];
@@ -72,7 +74,8 @@ function buildView(song) {
     }
   }
   for (const c of cues) {
-    if (!c.notes) continue;
+    if (!c.notes) { c.spec = { kind: "chord", name: c.name }; continue; }
+    c.spec = { kind: "notes", notes: c.dots.map((d) => ({ t: d.t, midi: OPEN_MIDI[d.s] + d.f })) };
     c.pcs = new Set(c.dots.map((d) => (OPEN_MIDI[d.s] + d.f) % 12));
     c.name = [...c.names].join(" ");
     // one finger per fret, starting from the lowest fretted note around here
@@ -102,34 +105,48 @@ function buildView(song) {
   return { cues, dots, strums, labels, pps };
 }
 
-// ---------- listening, ~16 times a second ----------
+// ---------- listening ----------
+// Every 25 ms: copy the new microphone audio onto the tape and look for strums. Every 50 ms:
+// check the strums near the current cue against what it should sound like (see hear.js).
 function listen() {
-  mic.analyser.getFloatFrequencyData(mic.buf);
-  const frame = chromaFromSpectrum(mic.buf, mic.ctx.sampleRate, mic.analyser.fftSize);
-  frameLevel = Math.max(0, Math.min(1, (Math.log10(frame.energy + 1e-12) + 9) / 6));
-  const chord = matchChord(frame);
-  const pc = loudestNote(frame);
-  $("gm-hear").textContent = chord ? chord.name : pc !== null ? NOTE_NAMES[pc] : "–";
+  const { ctx, analyser, buf, tape, onsets } = mic;
+  analyser.getFloatTimeDomainData(buf);
+  const nowCtx = ctx.currentTime;
+  const fresh = mic.last === null ? 0 : Math.min(buf.length, Math.round((nowCtx - mic.last) * ctx.sampleRate));
+  mic.last = nowCtx;
+  if (fresh <= 0) return;
+  const chunk = buf.subarray(buf.length - fresh);
+  tape.push(chunk);
+  // song time of a moment on the tape: the video was that much earlier, and you heard the video
+  // (and the mic heard you) a little late
+  const speed = api.media.speed?.() || 1;
+  const lag = 0.03 + Math.min(0.25, ctx.outputLatency || ctx.baseLatency || 0);
+  const songNow = api.media.time();
+  for (const t of onsets.push(chunk)) {
+    judge?.addOnset(t - 0.006, songNow - (tape.time - t + lag) * (api.media.playing() ? speed : 0));
+  }
+  frameLevel = Math.max(0, Math.min(1, (onsets.level - onsets.floor) / 40));
 
-  if (!run || run.countdown || run.done) return;
-  const now = api.media.time();
+  if (tape.time >= mic.nextHear) { // the "I hear" box, a few times a second
+    mic.nextHear = tape.time + 0.15;
+    const quiet = onsets.level - onsets.floor < TUNE.frameAboveFloor;
+    const audio = quiet ? null : tape.slice(tape.time - 0.3, tape.time);
+    $("gm-hear").textContent = audio && judge ? describe(spectrumOf(audio, tape.sr).L, judge.book) : "–";
+  }
+
+  if (!run || run.countdown || run.done || !judge || tape.time < mic.nextCheck) return;
+  mic.nextCheck = tape.time + 0.05;
   const cue = view.cues.find((c) => c.status === "pending");
   if (!cue) return;
-  if (now < cue.t - EARLY && !run.waiting) { run.streakFrames = 0; return; }
-  if (matches(cue, frame)) {
-    if (!run.streakFrames) run.firstHeard = now;
-    run.streakFrames = (run.streakFrames ?? 0) + 1;
-    if (run.streakFrames >= 2) hit(cue, run.firstHeard - LATENCY);
-  } else {
-    run.streakFrames = 0;
-  }
+  const from = cue.t - EARLY, to = run.waitMode ? Infinity : cue.deadline;
+  const o = judge.check(tape, tape.time, cue.spec, from, to);
+  if (o) { judge.consumeBefore(o); hit(cue, o.song); }
 }
 
 function multiplier() { return Math.min(4, 1 + Math.floor(run.streak / 5)); }
 function feedback(text, color) { pop = { text, color, at: performance.now() }; }
 
 function hit(cue, when) {
-  run.streakFrames = 0;
   const off = when - cue.t;
   const perfect = run.waitMode || Math.abs(off) <= PERFECT;
   cue.status = perfect ? "perfect" : "good";
@@ -358,6 +375,7 @@ async function start() {
   }
   api.media.mute(!$("gm-sound").checked);
   view = buildView(song);
+  judge = new Judge(view.cues.filter((c) => !c.notes).map((c) => c.name));
   run = { score: 0, streak: 0, best: 0, perfect: 0, good: 0, miss: 0, waitMode: $("gm-wait").checked, countdown: true, done: false, waiting: false };
   updateScore();
   $("gm-results").hidden = true;
