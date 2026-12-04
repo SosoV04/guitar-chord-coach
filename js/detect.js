@@ -2,6 +2,8 @@
 // Method: FFT -> 12-note "chroma" profile -> compare with major/minor chord templates
 // -> smooth over ~1 second so a chord is only reported once it has held steady.
 
+import { chordTrack, fft } from "./chordtrack.js";
+
 export const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 
 const TEMPLATES = [];
@@ -76,54 +78,6 @@ export function matchChord({ chroma, bass, energy }, current = null, minScore = 
   return best;
 }
 
-// ---------- checking what you play (game mode) ----------
-// Reduces any chord name to the major/minor triad the detector knows: "A7" -> "A", "F#m7" -> "F#m".
-const PCS = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
-export function triadOf(name) {
-  const m = /^([A-G](?:#|b)?)(.*)$/.exec(String(name).trim());
-  if (!m || PCS[m[1]] === undefined) return null;
-  const minor = /^m(?!aj)/.test(m[2]);
-  return { root: PCS[m[1]], name: NOTE_NAMES[PCS[m[1]]] + (minor ? "m" : "") };
-}
-
-// Does this frame sound like the chord we want? Accepts it when the wanted chord is the best
-// match, or within a whisker of it (open-string voicings blur the line between e.g. G and Em).
-export function hearsChord(frame, target) {
-  const want = triadOf(target);
-  if (!want || frame.energy < 1e-7) return false;
-  const max = Math.max(...frame.chroma);
-  if (max <= 0) return false;
-  const total = frame.chroma.reduce((a, b) => a + b, 0);
-  const sorted = [...frame.chroma].sort((a, b) => b - a);
-  if ((sorted[0] + sorted[1] + sorted[2]) / total < 0.4) return false;
-  const c = normalize(frame.chroma.map((x) => Math.log1p(20 * x / max)));
-  const bmax = Math.max(...frame.bass) || 1;
-  let best = 0, mine = 0;
-  for (const t of TEMPLATES) {
-    const score = dot(c, t.v) + BASS_WEIGHT * (frame.bass[t.root] / bmax);
-    best = Math.max(best, score);
-    if (t.name === want.name) mine = score;
-  }
-  return mine >= 0.66 && mine >= best - 0.04;
-}
-
-// The few strongest notes right now (pitch classes), for riffs where notes ring into each other.
-export function strongNotes(frame, k = 2, minShare = 0.15) {
-  if (frame.energy < 1e-7) return [];
-  const total = frame.chroma.reduce((a, b) => a + b, 0) || 1;
-  return frame.chroma.map((v, pc) => ({ pc, share: v / total }))
-    .sort((a, b) => b.share - a.share).slice(0, k).filter((n) => n.share >= minShare).map((n) => n.pc);
-}
-
-// Strongest note being played (pitch class 0-11), or null if nothing clear.
-export function loudestNote(frame) {
-  if (frame.energy < 1e-7) return null;
-  const total = frame.chroma.reduce((a, b) => a + b, 0);
-  let pc = 0;
-  for (let i = 1; i < 12; i++) if (frame.chroma[i] > frame.chroma[pc]) pc = i;
-  return frame.chroma[pc] / total > 0.3 ? pc : null;
-}
-
 // Turns a stream of per-frame guesses into steady chord changes.
 // A chord counts once it wins at least 3 of the last 7 frames and most of the frames where
 // any chord was heard (gaps between strums don't count against it).
@@ -155,9 +109,12 @@ export class ChordDetector {
   // getTime(): current video time in seconds. isPlaying(): whether to analyse right now.
   // onChord(name, time): called when a new steady chord starts.
   // onFrame(name|null, score): called every frame, for the live status display.
-  constructor({ getTime, isPlaying, onChord, onFrame }) {
-    Object.assign(this, { getTime, isPlaying, onChord, onFrame });
+  // getSpeed(): playback speed. While it listens it also keeps a copy of the sound by video
+  // time, so the whole song can be read again beat by beat at the end (see recording()).
+  constructor({ getTime, isPlaying, onChord, onFrame, getSpeed = () => 1 }) {
+    Object.assign(this, { getTime, isPlaying, onChord, onFrame, getSpeed });
     this.smoother = new ChordSmoother();
+    this.rec = new Recorder();
   }
 
   // Listen to a MediaStream (shared tab audio or microphone).
@@ -178,14 +135,24 @@ export class ChordDetector {
     this.analyser.smoothingTimeConstant = 0;
     node.connect(this.analyser);
     this.buf = new Float32Array(this.analyser.frequencyBinCount);
+    this.wave = new Float32Array(this.analyser.fftSize);
+    this.rec.setRate(ctx.sampleRate);
     this.timer = setInterval(() => this.tick(), 150);
   }
 
   reset() { this.smoother.reset(); }
 
   tick() {
+    const ctxNow = this.ctx.currentTime;
+    const fresh = this.lastCtx === undefined ? 0 : Math.round((ctxNow - this.lastCtx) * this.ctx.sampleRate);
+    this.lastCtx = ctxNow;
     if (!this.isPlaying()) { this.reset(); this.onFrame?.(null, 0, false); return; }
     const t = this.getTime();
+    if (fresh > 0) {
+      this.analyser.getFloatTimeDomainData(this.wave);
+      const n = Math.min(fresh, this.wave.length);
+      this.rec.write(this.wave.subarray(this.wave.length - n), t, this.getSpeed());
+    }
     this.analyser.getFloatFrequencyData(this.buf);
     const frame = chromaFromSpectrum(this.buf, this.ctx.sampleRate, this.analyser.fftSize);
     const m = matchChord(frame, this.smoother.current);
@@ -193,6 +160,9 @@ export class ChordDetector {
     const change = this.smoother.push(t, m?.name ?? null);
     if (change) this.onChord(change.name, change.t);
   }
+
+  // what was heard, laid out by video time: { mono, sr, covered: [[from, to], ...] } or null
+  recording() { return this.rec.result(); }
 
   stop() {
     clearInterval(this.timer);
@@ -203,32 +173,59 @@ export class ChordDetector {
   }
 }
 
-// ---------- whole-file analysis (for videos you upload) ----------
-// Decodes the file's soundtrack and runs the same detector over it, much faster than real time.
-
-function fft(re, im) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (-2 * Math.PI) / len;
-    const wr = Math.cos(ang), wi = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const a = i + k, b = a + len / 2;
-        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - xr; im[b] = im[a] - xi;
-        re[a] += xr; im[a] += xi;
-        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
-      }
+// Keeps the sound heard while listening to a YouTube video, placed by video time (seeking
+// around is fine), at about 22-24 kHz, in 30-second pieces.
+export class Recorder {
+  constructor() { this.parts = new Map(); this.step = 2; this.sr = 24000; this.heard = new Set(); }
+  setRate(ctxRate) { this.step = ctxRate >= 44100 ? 2 : 1; this.sr = ctxRate / this.step; }
+  // samples: the newest audio, ending at video time `end`
+  write(samples, end, speed) {
+    const per = 30 * this.sr, step = this.step;
+    const count = Math.floor(samples.length / step);
+    for (let j = 0; j < count; j++) {
+      let v = 0;
+      for (let k = 0; k < step; k++) v += samples[j * step + k];
+      const t = end - ((count - j) / this.sr) * speed;
+      if (t < 0) continue;
+      const pos = Math.round(t * this.sr), part = Math.floor(pos / per);
+      let a = this.parts.get(part);
+      if (!a) { a = new Float32Array(per); this.parts.set(part, a); }
+      a[pos - part * per] = v / step;
+      this.heard.add(Math.floor(t * 4)); // quarter seconds that were heard
     }
   }
+  result() {
+    if (this.heard.size < 4 * 20) return null; // under 20 s: not worth it
+    const last = Math.max(...this.parts.keys());
+    const per = 30 * this.sr;
+    const mono = new Float32Array((last + 1) * per);
+    for (const [k, a] of this.parts) mono.set(a, k * per);
+    const q = [...this.heard].sort((a, b) => a - b);
+    const covered = [];
+    for (const x of q) {
+      const cur = covered[covered.length - 1];
+      if (cur && x / 4 <= cur[1] + 0.5) cur[1] = (x + 1) / 4; else covered.push([x / 4, (x + 1) / 4]);
+    }
+    return { mono, sr: this.sr, covered: covered.filter(([a, b]) => b - a >= 8) };
+  }
 }
+
+// After listening to a YouTube video: read everything that was heard again, beat by beat.
+// Returns chords inside the stretches that were heard: [{ t, name }], plus those stretches.
+export async function chordsFromRecording(rec) {
+  const { chords } = await chordTrack(rec.mono, rec.sr);
+  const inside = (t) => rec.covered.some(([a, b]) => t >= a && t <= b);
+  const out = chords.filter((c) => inside(c.t));
+  // the chord already playing where each stretch starts
+  for (const [a] of rec.covered) {
+    const before = chords.filter((c) => c.t < a).pop();
+    if (before && !out.some((c) => Math.abs(c.t - a) < 0.5)) out.push({ t: a, name: before.name });
+  }
+  return { chords: out.sort((x, y) => x.t - y.t), covered: rec.covered };
+}
+
+// ---------- whole-file analysis (for videos you upload) ----------
+// Decodes the file's soundtrack and reads its chords beat by beat, much faster than real time.
 
 async function decodeAudio(file) {
   const data = await file.arrayBuffer();
@@ -278,7 +275,7 @@ function findStrums(mono, sr) {
   return peaks.map((t, i) => ({ t: Math.round(t * 100) / 100, up: i > 0 && t - peaks[i - 1] < usual * 0.62 }));
 }
 
-// onProgress(fraction 0-1). Returns { chords: [{ t, name }], strums: [{ t, up }] }.
+// onProgress(fraction 0-1). Returns { chords: [{ t, name }], strums: [{ t, up }], bpm, duration }.
 export async function analyzeAudioFile(file, onProgress = () => {}) {
   const audio = await decodeAudio(file);
   const sr = audio.sampleRate;
@@ -289,38 +286,12 @@ export async function analyzeAudioFile(file, onProgress = () => {}) {
   }
   if (audio.numberOfChannels > 1) for (let i = 0; i < mono.length; i++) mono[i] /= audio.numberOfChannels;
 
-  // same window length (~0.35s) as the live analyser
-  const N = sr <= 24000 ? 8192 : 16384;
-  const win = new Float32Array(N);
-  for (let i = 0; i < N; i++) win[i] = 0.42 - 0.5 * Math.cos((2 * Math.PI * i) / N) + 0.08 * Math.cos((4 * Math.PI * i) / N);
-  const re = new Float32Array(N), im = new Float32Array(N), db = new Float32Array(N / 2);
-  const smoother = new ChordSmoother();
-  const out = [];
-  const hop = 0.15;
-  const duration = mono.length / sr;
-  let lastYield = performance.now();
-
-  for (let t = N / sr; t <= duration; t += hop) {
-    const end = Math.round(t * sr);
-    for (let i = 0; i < N; i++) { re[i] = mono[end - N + i] * win[i]; im[i] = 0; }
-    fft(re, im);
-    for (let k = 0; k < N / 2; k++) db[k] = 20 * Math.log10(Math.hypot(re[k], im[k]) / N);
-    const frame = chromaFromSpectrum(db, sr, N);
-    const m = matchChord(frame, smoother.current);
-    const change = smoother.push(t, m?.name ?? null);
-    if (change) out.push(change);
-    if (performance.now() - lastYield > 40) { // keep the page responsive
-      onProgress(t / duration);
-      await new Promise((r) => setTimeout(r, 0));
-      lastYield = performance.now();
-    }
-  }
-  onProgress(1);
-  // drop blips: a "chord" that lasts under a second is almost always the moment between two chords
-  const steady = out.filter((c, i) => !out[i + 1] || out[i + 1].t - c.t >= 1);
-  const chords = steady.filter((c, i) => i === 0 || c.name !== steady[i - 1].name);
+  // the whole song at once: beats first, then the most likely chord on each beat (chordtrack.js)
+  const { chords, bpm } = await chordTrack(mono, sr, (p) => onProgress(p * 0.95));
   await new Promise((r) => setTimeout(r, 0));
-  return { chords, strums: findStrums(mono, sr), duration };
+  const strums = findStrums(mono, sr);
+  onProgress(1);
+  return { chords, strums, bpm, duration: mono.length / sr };
 }
 
 // Ask the browser for this tab's audio (Chrome/Edge) or fall back to the microphone.

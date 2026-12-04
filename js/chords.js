@@ -31,6 +31,8 @@ export const CHORDS = [
   { name: "Asus2", group: "Next steps", frets: [-1, 0, 2, 2, 0, 0], fingers: [0, 0, 1, 2, 0, 0] },
   { name: "Dsus2", group: "Next steps", frets: [-1, -1, 0, 2, 3, 0], fingers: [0, 0, 0, 1, 3, 0] },
   { name: "Cadd9", group: "Next steps", frets: [-1, 3, 2, 0, 3, 0], fingers: [0, 2, 1, 0, 3, 0] },
+  { name: "C/E", group: "Next steps", frets: [0, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0], tip: "A C chord with the open low E ringing in the bass: strum all six strings." },
+  { name: "F (open)", group: "Next steps", frets: [-1, 3, 3, 2, 1, 0], fingers: [0, 3, 4, 2, 1, 0], tip: "The easy open F from worship charts: no barre, the high e rings open." },
 ];
 
 export const GROUPS = ["Start here", "Sevenths", "Next steps"];
@@ -82,4 +84,48 @@ export function findChord(name) {
   options.sort((a, b) => a.f - b.f);
   const { sh, f } = options[0];
   return { name, group: "Barre", ...sh.make(f), tip: `Barre chord: index finger across fret ${f}.` };
+}
+
+// ---------- capo ----------
+// A capo on fret n makes every shape sound n semitones higher. Songs store the chord that
+// sounds (what the detector hears); with a capo you play the shape n semitones lower.
+export function transposeName(name, semis) {
+  const p = parseName(name);
+  if (!p || !semis) return name;
+  return SPELL[(((p.pc + semis) % 12) + 12) % 12] + p.quality;
+}
+// The shape to play for a sounding chord, with the capo on fret `capo`.
+export const shapeName = (sounding, capo = 0) => transposeName(sounding, -(capo || 0));
+
+// How hard a shape is for a beginner: 0 open "Start here" chords ... 3 full barre chords.
+function difficulty(name) {
+  const lib = CHORDS.find((c) => c.name === canonicalName(name));
+  if (!lib) return 3;
+  if (lib.group === "Start here") return 0;
+  if (lib.barre) return 2;
+  return 0.5;
+}
+
+// The capo that makes these sounding chords easiest to play (weighted by how long each lasts).
+// Returns { capo, shapes } or null when no capo helps.
+export function suggestCapo(entries) {
+  const chords = entries.filter((c) => !c.note && c.name);
+  if (!chords.length) return null;
+  const cost = (capo) => chords.reduce((sum, c, i) => {
+    const dur = Math.min(8, (chords[i + 1]?.t ?? c.t + 2) - c.t);
+    return sum + dur * difficulty(shapeName(c.name, capo));
+  }, 0) + capo * 0.05;
+  let best = 0;
+  for (let capo = 1; capo <= 7; capo++) if (cost(capo) < cost(best) - 0.5) best = capo;
+  if (!best) return null;
+  // shapes in order of how long they're played; a stray misread chord doesn't count against "all open"
+  const time = new Map();
+  chords.forEach((c, i) => {
+    const n = shapeName(c.name, best);
+    time.set(n, (time.get(n) ?? 0) + Math.min(8, (chords[i + 1]?.t ?? c.t + 2) - c.t));
+  });
+  const total = [...time.values()].reduce((a, b) => a + b, 0);
+  const shapes = [...time.keys()].sort((a, b) => time.get(b) - time.get(a));
+  const open = shapes.filter((n) => difficulty(n) <= 0.5).reduce((a, n) => a + time.get(n), 0);
+  return { capo: best, shapes, allOpen: open >= total * 0.9 };
 }

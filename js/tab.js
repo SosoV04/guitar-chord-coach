@@ -83,7 +83,8 @@ export function parseMusicXML(text) {
 // Text tabs don't say exactly how long each note is, so every column counts as a sixteenth
 // note by default; adjust the tempo afterwards to line it up with the video.
 export function parseTextTab(text, colsPerBeat = 4) {
-  const lines = text.replace(/\r/g, "").split("\n");
+  // long and short dashes (from PDFs and word processors) count as one column each
+  const lines = text.replace(/\r/g, "").replace(/[\u2012-\u2015\u2212]/g, "-").split("\n");
   const isString = (l) => /^\s*[eBGDAEbgdaE]?\s*[|:]?[-0-9hpbsr/\\~x|*.()\s]+$/.test(l) && /-{2,}/.test(l);
   const notes = [];
   let beatBase = 0;
@@ -112,6 +113,83 @@ export function parseTextTab(text, colsPerBeat = 4) {
   return clean({ title: "", bpm: 100, offset: 0, notes, chords: [] });
 }
 
+// ---------- chord charts (chords over lyrics, ChordPro, or a list of chords) ----------
+//   G        C         Em
+//   O come to the altar...      or   [G]O come to the [C]altar
+// Chord charts say which chords come in which order but not for how long, so each chord
+// gets one bar (beatsPerChord) by default; change the tempo to line it up with the video.
+const CHORD_RE = /^[A-G](?:#|b)?(?:maj7|maj|m7|min|m|dim7|dim|aug|sus2|sus4|sus|add9|add2|7|6|9|5|2|4)*(?:\/[A-G](?:#|b)?)?$/;
+export const isChordName = (w) => CHORD_RE.test(w);
+
+export function chordNamesIn(text) {
+  const out = [];
+  const bracketed = [...text.matchAll(/\[([A-G][^\]\s]{0,12})\]/g)].map((m) => m[1]).filter(isChordName);
+  if (bracketed.length) return bracketed; // ChordPro
+  for (const raw of text.replace(/\r/g, "").split("\n")) {
+    // "F (open)" is how some charts write the easy F; keep it as one name
+    const line = raw.replace(/\b([A-G](?:#|b)?)\s*\(open\)/g, "$1(open)");
+    const words = line.trim().split(/[\s|,]+/).filter((w) => w && !/^[-–—.:/x\d()]+$/i.test(w) && !/^x\d+$/i.test(w));
+    if (!words.length) continue;
+    const names = words.map((w) => w.replace(/\(open\)$/, "")).filter(isChordName);
+    // a chord line is (almost) nothing but chord names; lyrics lines are skipped
+    if (names.length && names.length >= words.length * 0.75) {
+      words.forEach((w) => { const n = w.replace(/\(open\)$/, ""); if (isChordName(n)) out.push(w.endsWith("(open)") ? `${n} (open)` : n); });
+    }
+  }
+  return out;
+}
+
+export function parseChordChart(text) {
+  const names = chordNamesIn(text);
+  if (!names.length) throw new Error("I couldn't find any tab lines or chord names. Paste the six lines that start with e|, B|, G|, D|, A|, E|, or the chords of the song.");
+  // 6/8 counts in eighth notes, six to a bar; anything else counts four beats to a bar
+  const sixEight = /\b6\s*\/\s*8\b/.test(text);
+  const bar = sixEight ? 6 : 4;
+  return {
+    title: "", bpm: sixEight ? 120 : 80, offset: 0, notes: [], barBeats: bar,
+    strum: strumPatternIn(text),
+    chords: names.map((name, i) => ({ beat: i * bar, name })),
+  };
+}
+
+// A strumming pattern written under the counts, like
+//   1 2 3 4 5 6
+//   d  udud  udu
+// becomes one slot per column: "d--udud--udu". The slots are spread evenly over each chord.
+export function strumPatternIn(text) {
+  for (const line of text.replace(/\r/g, "").split("\n")) {
+    const m = /^\s*([du][du\s]*[du])[\s,.]*$/i.exec(line);
+    if (m && /[du].*[du]/i.test(m[1]) && m[1].replace(/\s/g, "").length >= 3) return m[1].toLowerCase().replace(/\s/g, "-");
+  }
+  return "";
+}
+
+// Song times of every strum of a chord chart: [{ t, up, name }]
+export function strumTimes(tab) {
+  const pattern = tab.strum || "";
+  if (!pattern || tab.notes?.length) return [];
+  const chords = tab.chords ?? [];
+  const out = [];
+  chords.forEach((c, i) => {
+    const bar = tab.barBeats || 4;
+    const len = Math.min(bar, (chords[i + 1]?.beat ?? Infinity) - c.beat);
+    // a chord that lasts several bars repeats the pattern
+    for (let start = 0; start < len - 0.001; start += bar) {
+      [...pattern].forEach((ch, k) => {
+        const beat = c.beat + start + (k * bar) / pattern.length;
+        if ((ch === "d" || ch === "u") && beat < c.beat + len - 0.001) out.push({ t: Math.round(beatTime(tab, beat) * 1000) / 1000, up: ch === "u", name: c.name });
+      });
+    }
+  });
+  return out;
+}
+
+// Tab lines if there are any, otherwise a chord chart.
+export function parseTextOrChords(text) {
+  try { return parseTextTab(text); }
+  catch (err) { if (chordNamesIn(text).length) return parseChordChart(text); throw err; }
+}
+
 function clean(tab) {
   tab.notes.sort((a, b) => a.beat - b.beat || a.s - b.s);
   tab.chords.sort((a, b) => a.beat - b.beat);
@@ -128,6 +206,10 @@ export const beatTime = (tab, beat) => tab.offset + (beat * 60) / tab.bpm;
 
 // Timeline entries for the play-along view and the game.
 export function tabEntries(tab) {
+  // a chord chart: just the chords, one after another
+  if (!tab.notes.length) {
+    return (tab.chords ?? []).map((c) => ({ t: Math.round(beatTime(tab, c.beat) * 1000) / 1000, name: c.name, tab: true }));
+  }
   return tab.notes.map((n) => ({
     t: Math.round(beatTime(tab, n.beat) * 1000) / 1000,
     name: noteAt(n.s, n.f),
@@ -141,12 +223,16 @@ export function tabEntries(tab) {
 export function parseTabJSON(text) {
   const data = JSON.parse(text);
   const tab = data.tab ?? data;
+  if (!Array.isArray(tab.notes) && Array.isArray(tab.chords)) tab.notes = [];
   if (!Array.isArray(tab.notes)) throw new Error("That file isn't a Chord Coach tab.");
-  return { title: data.title ?? tab.title ?? "", bpm: tab.bpm || 100, offset: tab.offset || 0, notes: tab.notes, chords: tab.chords ?? [] };
+  const out = { title: data.title ?? tab.title ?? "", bpm: tab.bpm || 100, offset: tab.offset || 0, notes: tab.notes, chords: tab.chords ?? [] };
+  if (tab.barBeats) out.barBeats = tab.barBeats;
+  if (tab.strum) out.strum = tab.strum;
+  return out;
 }
 
 export function parseAnyTab(name, text) {
   if (/\.(musicxml|xml)$/i.test(name) || /^\s*<\?xml|<score-partwise/.test(text)) return parseMusicXML(text);
   if (/\.json$/i.test(name) || /^\s*\{/.test(text)) return parseTabJSON(text);
-  return parseTextTab(text);
+  return parseTextOrChords(text);
 }

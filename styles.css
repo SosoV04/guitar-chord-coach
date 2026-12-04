@@ -145,12 +145,16 @@ input[type=url], input[type=text] {
 }
 @media (max-width: 720px) { .video-wrap.file { max-height: 48vh; } }
 .video-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #bbb; padding: 16px; text-align: center; }
+.video-empty .secondary { color: #eee; border-color: #777; background: transparent; }
+.video-empty .muted { color: #999; }
 .now-next { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; }
 @media (max-width: 720px) { .now-next { grid-template-columns: 1.3fr 1fr; } }
 .now, .next { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; text-align: center; }
 .now { border-color: var(--accent); border-width: 2px; }
 .label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .now-name { font-size: 2.4rem; font-weight: 800; line-height: 1.1; }
+.now-capo { font-size: .85rem; min-height: 1.1em; }
+.linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .next-name { font-size: 1.6rem; font-weight: 700; color: var(--muted); line-height: 1.2; }
 .now svg, .next svg { width: 100%; height: auto; max-width: 170px; }
 .next svg { opacity: .7; }
