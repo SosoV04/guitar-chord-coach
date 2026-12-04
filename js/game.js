@@ -4,7 +4,7 @@
 import { getMicAudio } from "./detect.js";
 import { AudioTape, OnsetTracker, Judge, spectrumOf, describe, TUNE } from "./hear.js";
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
-import { findChord } from "./chords.js";
+import { findChord, shapeName } from "./chords.js";
 import { readiness } from "./readiness.js";
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +56,7 @@ function closeMic() {
 
 // ---------- cues ----------
 function buildView(song) {
+  const capo = song.capo || 0;
   const entries = [...song.chords].sort((x, y) => x.t - y.t);
   const cues = [];
   for (const c of entries) {
@@ -66,15 +67,16 @@ function buildView(song) {
       if (last?.notes && c.t - last.t < 0.45) { last.dots.push(dot); last.names.add(c.name); continue; }
       cues.push({ t: c.t, notes: true, name: c.name, names: new Set([c.name]), dots: [dot], status: "pending" });
     } else {
-      const shape = findChord(c.name);
+      // c.name is the chord that sounds; with a capo you play (and see) a lower shape
+      const shape = findChord(shapeName(c.name, capo));
       cues.push({
-        ...c, status: "pending",
+        ...c, sounds: c.name, name: shapeName(c.name, capo), status: "pending",
         dots: shape ? shape.frets.map((f, s) => ({ s, f, t: c.t, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [],
       });
     }
   }
   for (const c of cues) {
-    if (!c.notes) { c.spec = { kind: "chord", name: c.name }; continue; }
+    if (!c.notes) { c.spec = { kind: "chord", name: c.sounds }; continue; }
     c.spec = { kind: "notes", notes: c.dots.map((d) => ({ t: d.t, midi: OPEN_MIDI[d.s] + d.f })) };
     c.pcs = new Set(c.dots.map((d) => (OPEN_MIDI[d.s] + d.f) % 12));
     c.name = [...c.names].join(" ");
@@ -375,7 +377,7 @@ async function start() {
   }
   api.media.mute(!$("gm-sound").checked);
   view = buildView(song);
-  judge = new Judge(view.cues.filter((c) => !c.notes).map((c) => c.name));
+  judge = new Judge(view.cues.filter((c) => !c.notes).map((c) => c.sounds), undefined, song.capo || 0);
   run = { score: 0, streak: 0, best: 0, perfect: 0, good: 0, miss: 0, waitMode: $("gm-wait").checked, countdown: true, done: false, waiting: false };
   updateScore();
   $("gm-results").hidden = true;

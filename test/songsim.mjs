@@ -11,19 +11,21 @@ const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const OPEN = [40, 45, 50, 55, 59, 64];
 const NOTE = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 
-function pluck(buf, t, midi, amp, decay = 0.996, bright = 0.5) {
+// ring: seconds until the string is stopped (fingers lift for the next chord)
+function pluck(buf, t, midi, amp, decay = 0.996, bright = 0.5, ring = 3) {
   const at = Math.round(t * SR);
   if (at < 0 || at >= buf.length) return;
   const N = Math.max(2, Math.round(SR / (hz(midi) * (1 + (rand() - 0.5) * 0.004))));
   const line = new Float32Array(N).map(() => rand() * 2 - 1);
   for (let i = 1; i < N; i++) line[i] = bright * line[i] + (1 - bright) * line[i - 1];
-  const len = Math.min(buf.length - at, SR * 3);
+  const len = Math.min(buf.length - at, Math.round(SR * Math.min(3, ring)));
+  const fade = Math.round(SR * 0.03);
   let idx = 0;
   for (let i = 0; i < len; i++) {
     const a = line[idx], b = line[(idx + 1) % N];
     line[idx] = decay * 0.5 * (a + b);
     idx = (idx + 1) % N;
-    buf[at + i] += amp * a;
+    buf[at + i] += amp * a * Math.min(1, (len - i) / fade);
   }
 }
 
@@ -36,12 +38,13 @@ function shapeFor(name) {
   return minor ? [fE, fE + 2, fE + 2, fE, fE, fE] : [fE, fE + 2, fE + 2, fE + 1, fE, fE];
 }
 
-function strum(buf, t, frets, amp, up) {
+function strum(buf, t, frets, amp, up, until = Infinity) {
   const order = up ? [5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5];
   let k = 0;
   for (const s of order) {
     if (frets[s] < 0 || (up && s < 2)) continue;
-    pluck(buf, t + k++ * 0.01, OPEN[s] + frets[s], amp * (0.7 + rand() * 0.5));
+    // fretted notes stop when the hand moves to the next chord; open strings ring on
+    pluck(buf, t + k++ * 0.01, OPEN[s] + frets[s], amp * (0.7 + rand() * 0.5), 0.996, 0.5, frets[s] > 0 ? until - t : 3);
   }
 }
 
@@ -90,12 +93,15 @@ const KEYS_MORE = [[2, "m"], [4, "m"], [7, "7"], [0, "7"]];        // ii iii V7 
 // Returns { mono, truth: [{ t, name }], duration, bpm }
 export function makeSong(s, opts = {}) {
   setSeed(s);
-  const key = Math.floor(rand() * 12);
+  // with a capo, the guitarist plays G-family open shapes (Cadd9 for C) and the song sounds
+  // `capo` semitones higher
+  const capo = opts.capo ?? 0;
+  const key = capo ? (7 + capo) % 12 : Math.floor(rand() * 12);
   const bpm = opts.bpm ?? 70 + Math.floor(rand() * 70);
   const beat = 60 / bpm;
   const bars = opts.bars ?? 16;
   const pool = [...KEYS_MAJ, ...(rand() < 0.5 ? KEYS_MORE : [])];
-  const prog = Array.from({ length: 4 }, () => pick(pool));
+  const prog = capo ? [[0, ""], [5, ""], [9, "m"], [7, ""]] : Array.from({ length: 4 }, () => pick(pool));
   const intro = opts.intro ?? (rand() < 0.5 ? 3 : 0); // seconds of talking first (a tutorial)
   const duration = intro + bars * 4 * beat + 2;
   const mono = new Float32Array(Math.round(duration * SR));
@@ -105,14 +111,16 @@ export function makeSong(s, opts = {}) {
   const truth = [];
   const pattern = pick([[0, 1, 2, 3], [0, 1, 1.5, 2.5, 3, 3.5], [0, 2], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]]);
   for (let b = 0; b < bars; b++) {
-    const halves = rand() < 0.2 ? 2 : 1;
+    const halves = !capo && rand() < 0.2 ? 2 : 1;
     for (let h = 0; h < halves; h++) {
       const [deg, q] = halves === 2 && h === 1 ? pick(pool) : prog[b % 4];
       const name = NOTE[(key + deg) % 12] + q;
       const t0 = intro + (b * 4 + h * 2) * beat;
       if (!truth.length || truth[truth.length - 1].name !== name) truth.push({ t: t0, name });
-      const frets = shapeFor(name.replace("7", ""));
-      for (const p of pattern) if (p < 4 / halves) strum(mono, t0 + p * beat + (rand() - 0.5) * 0.02, frets, 0.12, p % 1 !== 0);
+      const CADD9 = [-1, 3, 2, 0, 3, 3];
+      const shape = NOTE[(key + deg - capo + 12) % 12] + q;
+      const frets = capo ? (shape === "C" ? CADD9 : findChord(shape).frets).map((f) => (f < 0 ? f : f + capo)) : shapeFor(name.replace("7", ""));
+      for (const p of pattern) if (p < 4 / halves) strum(mono, t0 + p * beat + (rand() - 0.5) * 0.02, frets, 0.12, p % 1 !== 0, t0 + (4 / halves) * beat);
       const root = 28 + ((key + deg - 4 + 24) % 12);
       if (band) {
         pluck(mono, t0, root + 12, 0.25, 0.998, 0.2);
