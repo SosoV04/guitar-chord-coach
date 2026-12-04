@@ -333,6 +333,19 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
   .song-card .actions { grid-column: 1 / -1; justify-content: stretch; }
   .song-card .actions button { flex: 1; }
 }
+/* reorder handle: hidden while searching (or with one song) */
+.song-card .drag { display: none; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  border: 0; background: none; color: var(--muted, #888); font-size: 1.4rem; line-height: 1; width: 36px; min-height: 48px; padding: 0; border-radius: 8px; }
+.song-card .drag:hover, .song-card .drag:focus-visible { background: var(--bg); color: var(--text); }
+.can-reorder .song-card { grid-template-columns: 36px 72px minmax(0, 1fr) auto; padding-left: 4px; }
+.can-reorder .song-card .drag { display: block; }
+.song-list.reordering { user-select: none; -webkit-user-select: none; }
+.song-list.reordering .song-card:not(.dragging) { transition: none; }
+.song-card.dragging { position: relative; z-index: 5; box-shadow: 0 10px 28px rgba(0, 0, 0, .25); border-color: var(--accent); cursor: grabbing; }
+.song-card.dragging .drag { cursor: grabbing; }
+@media (max-width: 560px) {
+  .can-reorder .song-card { grid-template-columns: 36px 56px minmax(0, 1fr); }
+}
 .song-card .title-row { display: flex; align-items: center; gap: 6px; }
 .song-card .rename { border: 0; background: none; cursor: pointer; font-size: .95rem; padding: 4px 6px; border-radius: 8px; opacity: .7; }
 .song-card .rename:hover { opacity: 1; background: var(--bg); }

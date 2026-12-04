@@ -2,6 +2,7 @@
 // You sign in with a link sent to your email; each person's songs are rows in the "songs" table,
 // protected by row-level security. Videos you upload are NOT synced: they stay on their device.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./sync-config.js";
+import { ORDER_ID, getOrder, replaceOrder } from "./order.js";
 
 const SDK = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
 const $ = (id) => document.getElementById(id);
@@ -58,6 +59,13 @@ export function pushSong(song) {
   timers[song.id] = setTimeout(() => write(song), 1200);
 }
 
+// The My songs order is one extra row, so dragging a song is a single small write.
+export function pushOrder(order) {
+  if (!user) return;
+  clearTimeout(timers[ORDER_ID]);
+  timers[ORDER_ID] = setTimeout(() => write({ id: ORDER_ID, ...order }), 800);
+}
+
 // Remembers deletions, so a song deleted while signed out doesn't come back from the cloud.
 export function deleteSong(id) {
   const tomb = { id, deleted: true, updatedAt: Date.now() };
@@ -69,8 +77,15 @@ export function deleteSong(id) {
 }
 
 // ---------- merging: whichever copy was changed most recently wins ----------
+function mergeOrder(r) {
+  const l = getOrder();
+  if ((r.updatedAt ?? 0) > l.updatedAt) replaceOrder(Array.isArray(r.ids) ? r.ids : [], r.updatedAt);
+  else if (l.updatedAt > (r.updatedAt ?? 0)) write({ id: ORDER_ID, ...l });
+}
+
 function mergeRemote(r) {
   if (!r?.id) return;
+  if (r.id === ORDER_ID) { mergeOrder(r); return; }
   const l = local.all().find((s) => s.id === r.id);
   const lt = l?.updatedAt ?? 0;
   const rt = r.updatedAt ?? 0;
@@ -91,6 +106,7 @@ async function startSync() {
   const remoteIds = new Set();
   for (const row of rows) { remoteIds.add(row.id); mergeRemote(row.data); }
   for (const s of local.all()) if (!remoteIds.has(s.id)) write(s); // songs only on this device
+  if (!remoteIds.has(ORDER_ID) && getOrder().updatedAt) write({ id: ORDER_ID, ...getOrder() });
   for (const [id, t] of Object.entries(load("deleted-songs", {}))) if (!remoteIds.has(id)) write({ id, deleted: true, updatedAt: t });
   // live updates from your other device
   channel = sb.channel("songs-sync")
