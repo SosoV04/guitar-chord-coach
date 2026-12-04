@@ -4,7 +4,7 @@
 import { getMicAudio } from "./detect.js";
 import { AudioTape, OnsetTracker, Judge, spectrumOf, describe, TUNE } from "./hear.js";
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
-import { findChord } from "./chords.js";
+import { findChord, shapeName } from "./chords.js";
 import { readiness } from "./readiness.js";
 import { strumTimes } from "./tab.js";
 
@@ -57,6 +57,7 @@ function closeMic() {
 
 // ---------- cues ----------
 function buildView(song) {
+  const capo = song.capo || 0;
   const entries = [...song.chords].sort((x, y) => x.t - y.t);
   const cues = [];
   // a chord chart with a strumming pattern: every down-strum is checked against its chord
@@ -72,24 +73,26 @@ function buildView(song) {
       if (last?.notes && joins) { last.dots.push(dot); last.names.add(c.name); continue; }
       cues.push({ t: c.t, notes: true, name: c.name, names: new Set([c.name]), dots: [dot], status: "pending" });
     } else if (pattern.length && c.tab) {
-      const shape = findChord(c.name);
+      // with a capo you play (and see) a lower shape than the chord that sounds
+      const shape = findChord(shapeName(c.name, capo));
       const nextChord = entries.find((x) => !x.note && x.t > c.t + 0.01);
       const downs = pattern.filter((p) => !p.up && p.t >= c.t - 0.01 && p.t < (nextChord?.t ?? Infinity) - 0.01);
       downs.forEach((p, i) => cues.push({
-        t: p.t, name: c.name, status: "pending", strum: true,
+        t: p.t, name: shapeName(c.name, capo), sounds: c.name, status: "pending", strum: true,
         // the shape is drawn once, on the first strum of the chord
         dots: shape && i === 0 ? shape.frets.map((f, s) => ({ s, f, t: p.t, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [],
       }));
     } else {
-      const shape = findChord(c.name);
+      // c.name is the chord that sounds; with a capo you play (and see) a lower shape
+      const shape = findChord(shapeName(c.name, capo));
       cues.push({
-        ...c, status: "pending",
+        ...c, sounds: c.name, name: shapeName(c.name, capo), status: "pending",
         dots: shape ? shape.frets.map((f, s) => ({ s, f, t: c.t, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [],
       });
     }
   }
   for (const c of cues) {
-    if (!c.notes) { c.spec = { kind: "chord", name: c.name }; continue; }
+    if (!c.notes) { c.spec = { kind: "chord", name: c.sounds ?? c.name }; continue; }
     // judge the picked note(s), not the hammer-ons/pull-offs that follow without a pick
     const picked = c.dots.filter((d) => !d.tech);
     c.spec = { kind: "notes", notes: (picked.length ? picked : c.dots).map((d) => ({ t: d.t, midi: OPEN_MIDI[d.s] + d.f })) };
@@ -393,7 +396,7 @@ async function start() {
   }
   api.media.mute(!$("gm-sound").checked);
   view = buildView(song);
-  judge = new Judge(view.cues.filter((c) => !c.notes).map((c) => c.name));
+  judge = new Judge(view.cues.filter((c) => !c.notes).map((c) => c.sounds), undefined, song.capo || 0);
   run = { score: 0, streak: 0, best: 0, perfect: 0, good: 0, miss: 0, waitMode: $("gm-wait").checked, countdown: true, done: false, waiting: false };
   updateScore();
   $("gm-results").hidden = true;

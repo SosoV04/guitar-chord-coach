@@ -1,6 +1,6 @@
 // Play-along view: a video (uploaded file or YouTube) plus a chord/note timeline that follows it,
 // shown as chord boxes and as highlights on a full guitar neck.
-import { CHORDS, findChord } from "./chords.js";
+import { CHORDS, findChord, shapeName, transposeName, suggestCapo } from "./chords.js";
 import { ChordDetector, getTabAudio, getMicAudio, analyzeAudioFile, chordsFromRecording } from "./detect.js";
 import { chordSVG } from "./diagram.js";
 import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
@@ -122,10 +122,13 @@ const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // Timeline entries: { t, name } for a chord, { t, name, note: { s, f } } for a single note.
+// Chord names are the chord that *sounds*; with a capo you play a lower shape (see shown()).
+const capo = () => song?.capo || 0;
+const shown = (entry) => (entry.note ? entry.name : shapeName(entry.name, capo()));
 function diagramFor(entry, size) {
   if (entry.note) return `<div class="note-callout">♪ ${describeNote(entry.note.s, entry.note.f)}</div>`;
-  const c = findChord(entry.name);
-  return c ? chordSVG(c, { size }) : `<div class="nodiagram">No diagram for ${esc(entry.name)} yet</div>`;
+  const c = findChord(shown(entry));
+  return c ? chordSVG(c, { size }) : `<div class="nodiagram">No diagram for ${esc(shown(entry))} yet</div>`;
 }
 
 // ---------- YouTube player ----------
@@ -416,6 +419,7 @@ function openSong(s) {
   $("pa-title").value = s.title === "Untitled song" ? "" : s.title;
   $("pa-url").value = s.videoId ? `https://www.youtube.com/watch?v=${s.videoId}` : "";
   $("pa-status").textContent = "";
+  renderCapo();
   try { localStorage.setItem("current-song", s.id); } catch { /* ignore */ }
   renderSongList();
   renderTimeline();
@@ -425,6 +429,33 @@ function openSong(s) {
 
 function newSong() {
   openSong({ id: Date.now().toString(36), title: "Untitled song", videoId: "", chords: [] });
+}
+
+// ---------- capo ----------
+function renderCapo() {
+  $("pa-capo").value = String(capo());
+  const tip = suggestCapo(song.chords);
+  const hint = $("pa-capo-hint");
+  if (tip && tip.capo !== capo()) {
+    hint.hidden = false;
+    hint.innerHTML = `Easier with <button type="button" class="linkish" data-capo="${tip.capo}">capo ${tip.capo}</button>: ${tip.shapes.slice(0, 5).map(esc).join(", ")}`;
+  } else hint.hidden = true;
+}
+function setCapo(n) {
+  song.capo = n;
+  persist();
+  renderCapo();
+  renderTimeline();
+}
+// After chords are found: songs played with a capo come out as hard barre chords (a capo on
+// fret 4 turns C into E). If one capo turns them all into open shapes, the guitarist almost
+// certainly used it, so show those shapes.
+function autoCapo(forSong) {
+  if (forSong.capo !== undefined) return "";
+  const tip = suggestCapo(forSong.chords);
+  if (!tip?.allOpen) return "";
+  forSong.capo = tip.capo;
+  return ` Looks like a capo song: showing the shapes for capo ${tip.capo}. If the video's capo is somewhere else, change it next to Speed.`;
 }
 
 // ---------- timeline ----------
@@ -437,7 +468,7 @@ function activeIndex(t) {
 }
 
 function chipLabel(c) {
-  return c.note ? `♪ ${esc(c.name)}` : esc(c.name);
+  return c.note ? `♪ ${esc(c.name)}` : esc(shown(c));
 }
 
 function renderTimeline() {
@@ -453,7 +484,7 @@ function renderTimeline() {
   $("pa-nudge").hidden = selected < 0;
   if (selected >= 0) {
     const c = song.chords[selected];
-    $("pa-sel-label").textContent = `${c.note ? "Note " : ""}${c.name} at ${fmt(c.t)}`;
+    $("pa-sel-label").textContent = `${c.note ? "Note " : ""}${shown(c)} at ${fmt(c.t)}`;
   }
   lastActive = -2;
   update(true);
@@ -465,9 +496,10 @@ function addEntry(entry) {
   persist();
   renderTimeline();
 }
+// you pick the shape you see; it's stored as the chord that sounds with the capo on
 function addChord(name, t = now()) {
   name = name.trim();
-  if (name) addEntry({ t, name });
+  if (name) addEntry({ t, name: transposeName(name, capo()) });
 }
 
 // ---------- the neck ----------
@@ -482,17 +514,18 @@ function renderNeck(cur, next) {
     title = `Play the note ${cur.name}`;
     steps = `<li>${describeNote(cur.note.s, cur.note.f)}</li>`;
   } else if (cur) {
-    const shape = findChord(cur.name);
+    const shape = findChord(shown(cur));
+    const onCapo = capo() ? ` (capo on fret ${capo()})` : "";
     if (shape) {
       opts.chord = shape;
-      title = `Play ${cur.name}`;
+      title = `Play ${shown(cur)}${onCapo}`;
       steps = describeChord(shape);
     } else {
-      title = `${cur.name}: no shape for this chord yet`;
+      title = `${shown(cur)}: no shape for this chord yet`;
     }
   }
   if (next?.note) opts.marks = [...(opts.marks ?? []), { s: next.note.s, f: next.note.f, cls: "ghost", text: "" }];
-  else if (next) opts.ghost = findChord(next.name) ?? null;
+  else if (next) opts.ghost = findChord(shown(next)) ?? null;
 
   $("pa-neck-title").textContent = title;
   $("pa-board").innerHTML = fretboardSVG(opts);
@@ -556,9 +589,10 @@ function update(force = false) {
   lastActive = i;
 
   const cur = song.chords[i];
-  $("pa-now-name").textContent = cur ? cur.name : "–";
+  $("pa-now-name").textContent = cur ? shown(cur) : "–";
+  $("pa-now-capo").textContent = cur && !cur.note && capo() ? `capo ${capo()} · sounds like ${cur.name}` : "";
   $("pa-now-diagram").innerHTML = cur ? diagramFor(cur, 170) : "";
-  $("pa-next-name").textContent = nextEntry ? nextEntry.name : "–";
+  $("pa-next-name").textContent = nextEntry ? shown(nextEntry) : "–";
   $("pa-next-diagram").innerHTML = nextEntry ? diagramFor(nextEntry, 120) : "";
   renderNeck(cur, nextEntry);
 
@@ -628,10 +662,12 @@ async function refineChords(rec, forSong) {
   forSong.chords = forSong.chords.filter((c) => c.note || !c.auto || !inside(c.t))
     .concat(found.map((c) => ({ t: Math.round(c.t * 100) / 100, name: c.name, auto: true })))
     .sort((a, b) => a.t - b.t);
+  const capoNote = autoCapo(forSong);
   if (song !== forSong) { forSong.updatedAt = Date.now(); saveSongs(); pushSong(forSong); return; }
   persist();
+  renderCapo();
   renderTimeline();
-  $("pa-status").textContent = "Lined the chords up to the beat. Fix any that look wrong below.";
+  $("pa-status").textContent = `Lined the chords up to the beat. Fix any that look wrong below.${capoNote}`;
 }
 
 // Reads the whole soundtrack at once. Falls back to listening while it plays if the
@@ -656,10 +692,12 @@ async function findChordsInFile(file) {
     song.chords = song.chords.filter((c) => c.note || !c.auto)
       .concat(found.map((c) => ({ t: Math.round(c.t * 100) / 100, name: c.name, auto: true })))
       .sort((a, b) => a.t - b.t);
+    const capoNote = autoCapo(song);
     persist();
+    renderCapo();
     renderTimeline();
     $("pa-status").textContent = found.length
-      ? `Found ${found.length} chord change${found.length === 1 ? "" : "s"}. Press play and follow the neck. Fix any that look wrong below.`
+      ? `Found ${found.length} chord change${found.length === 1 ? "" : "s"}. Press play and follow the neck. Fix any that look wrong below.${capoNote}`
       : "I couldn't hear clear chords in this video (lots of talking or single notes?). You can tap them in by hand below.";
   } catch {
     if (song !== forSong) return;
@@ -856,6 +894,11 @@ export function initPlayAlong() {
     songs.length ? openSong(songs[0]) : newSong();
   });
 
+  $("pa-capo").addEventListener("change", () => setCapo(Number($("pa-capo").value)));
+  $("pa-capo-hint").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-capo]");
+    if (b) setCapo(Number(b.dataset.capo));
+  });
   $("pa-palette").addEventListener("click", (e) => {
     const b = e.target.closest("[data-chord]");
     if (b) addChord(b.dataset.chord);

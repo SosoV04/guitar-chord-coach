@@ -27,9 +27,9 @@ function cuesFor(entries) {
   return cues;
 }
 
-function runNew(buf, cues, names) {
+function runNew(buf, cues, names, capo = 0) {
   const got = [];
-  const judge = new Judge(names);
+  const judge = new Judge(names, undefined, capo);
   const onset = new OnsetTracker(SR);
   const tape = new AudioTape(SR);
   let i = 0, nextFrame = 0.05;
@@ -95,6 +95,22 @@ function repeatSong(seed) {
   [true, false, true, false].forEach((e, k) => score(`same chord again: ${e ? "strummed" : "not strummed"}`, e, nw[k]));
 }
 
+function capoSong(seed) {
+  // the video says Cadd9 with a capo on fret 4 (it sounds like E); you play that shape with your
+  // own capo on 4, or the wrong shape (Am, which sounds like C#m)
+  setSeed(seed);
+  const capo = 4, up = (frets) => frets.map((f) => (f < 0 ? f : f + capo));
+  const buf = new Float32Array(9 * SR);
+  const entries = [{ t: 1, name: "E" }, { t: 3, name: "B" }, { t: 5, name: "E" }, { t: 7, name: "B" }];
+  strum(buf, 1.03, up([-1, 3, 2, 0, 3, 3]));            // Cadd9 shape: right
+  strum(buf, 3.02, up(findChord("G").frets));            // G shape: right
+  mute(buf, 4.9); strum(buf, 5.01, up(findChord("Am").frets)); // wrong
+  micColour(buf);
+  const cues = cuesFor(entries);
+  const got = runNew(buf, cues, ["E", "B"], capo);
+  [true, true, false, false].forEach((e, k) => score(`capo 4: ${e ? "right shape" : "wrong shape / nothing"}`, e, got[k]));
+}
+
 const RIFF = [[1, 6], [2, 6], [3, 4], [2, 6], [3, 4], [3, 6], [3, 4], [2, 6], [1, 7], [2, 6], [3, 4], [2, 6], [0, 7], [1, 6], [2, 4], [1, 6]];
 function riffSong(seed, mode) {
   setSeed(seed);
@@ -120,6 +136,7 @@ for (let s = 1; s <= 12; s++) {
   chordSong(100 + s, beh, ["Am", "F", "C", "G"]);
   chordSong(200 + s, beh, ["A", "D", "E", "Bm"]);
   repeatSong(300 + s);
+  capoSong(500 + s);
 }
 for (let s = 1; s <= 4; s++) for (const m of ["right", "wrong", "wrong-string", "silent", "talk"]) riffSong(400 + s * 7, m);
 

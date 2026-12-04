@@ -227,12 +227,21 @@
             <div class="video-empty" id="pa-empty">Choose a video or paste a YouTube link to start.</div>
           </div>
           <div class="video-note" id="pa-video-status" aria-live="polite"></div>
+          <div class="video-note" id="pa-capo-hint" hidden></div>
           <div class="row">
             <label>Speed
               <select id="pa-speed">
                 <option value="0.5">0.5×</option>
                 <option value="0.75">0.75×</option>
                 <option value="1" selected>1×</option>
+              </select>
+            </label>
+            <label>Capo
+              <select id="pa-capo">
+                <option value="0">None</option>
+                <option value="1">Fret 1</option><option value="2">Fret 2</option><option value="3">Fret 3</option>
+                <option value="4">Fret 4</option><option value="5">Fret 5</option><option value="6">Fret 6</option>
+                <option value="7">Fret 7</option><option value="8">Fret 8</option><option value="9">Fret 9</option>
               </select>
             </label>
             <label>Song name <input id="pa-title" type="text" placeholder="Name this song or riff"></label>
@@ -262,6 +271,7 @@
           <div class="now">
             <div class="label">Now</div>
             <div class="now-name" id="pa-now-name">–</div>
+            <div class="now-capo muted" id="pa-now-capo"></div>
             <div id="pa-now-diagram"></div>
           </div>
           <div class="next">

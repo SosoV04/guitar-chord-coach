@@ -153,6 +153,8 @@ input[type=url], input[type=text] {
 .now { border-color: var(--accent); border-width: 2px; }
 .label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .now-name { font-size: 2.4rem; font-weight: 800; line-height: 1.1; }
+.now-capo { font-size: .85rem; min-height: 1.1em; }
+.linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .next-name { font-size: 1.6rem; font-weight: 700; color: var(--muted); line-height: 1.2; }
 .now svg, .next svg { width: 100%; height: auto; max-width: 170px; }
 .next svg { opacity: .7; }

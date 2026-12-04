@@ -11,7 +11,7 @@
 // 2. Pitch: a high-resolution spectrum is turned into a 1-per-semitone spectrum that keeps the
 //    octave, and compared with what the real chord shape (or tab note) produces on a guitar,
 //    including each string's overtones.
-import { findChord } from "./chords.js";
+import { findChord, shapeName, transposeName } from "./chords.js";
 
 const OPEN_MIDI = [40, 45, 50, 55, 59, 64]; // E2 A2 D3 G3 B3 E4
 const NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
@@ -57,9 +57,10 @@ export function semitoneSpectrum(db, sampleRate, fftSize) {
 }
 
 // ---------- what a chord or a note should sound like ----------
-function notesOfChord(name) {
-  const shape = findChord(name);
-  if (shape) return shape.frets.map((f, s) => (f >= 0 ? OPEN_MIDI[s] + f : null)).filter((m) => m !== null);
+// name: the chord that sounds. With a capo, it's the lower shape played capo frets higher.
+function notesOfChord(name, capo = 0) {
+  const shape = findChord(shapeName(name, capo));
+  if (shape) return shape.frets.map((f, s) => (f >= 0 ? OPEN_MIDI[s] + f + capo : null)).filter((m) => m !== null);
   // unknown chord: a plain triad in the middle of the guitar's range
   const m = /^([A-G](?:#|b)?)(m(?!aj))?/.exec(String(name));
   const pc = m ? { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 }[m[1]] : undefined;
@@ -89,12 +90,14 @@ function family(name) {
   return pc + (m[2] ? "m" : "");
 }
 
-// Set up the chords to compare against for one song.
-export function chordBook(songChordNames) {
-  const names = [...new Set([...songChordNames, ...COMMON])];
+// Set up the chords to compare against for one song (names are the chords that sound; the
+// common beginner shapes are moved up by the capo too).
+export function chordBook(songChordNames, capo = 0) {
+  const names = [...new Set([...songChordNames, ...COMMON.map((n) => transposeName(n, capo))])];
   const book = new Map();
+  book.capo = capo;
   for (const name of names) {
-    const notes = notesOfChord(name);
+    const notes = notesOfChord(name, capo);
     if (notes.length) book.set(name, { name, family: family(name), T: template(notes) });
   }
   return book;
@@ -110,7 +113,7 @@ export function chordScores(L, book) {
 
 // Is this frame the target chord? Close enough to its shape, and not clearly another chord.
 export function isChord(L, target, book, tune = TUNE) {
-  if (!book.has(target)) book.set(target, { name: target, family: family(target), T: template(notesOfChord(target)) });
+  if (!book.has(target)) book.set(target, { name: target, family: family(target), T: template(notesOfChord(target, book.capo || 0)) });
   const scores = chordScores(L, book);
   const mine = scores.get(target);
   const fam = book.get(target).family;
@@ -152,7 +155,7 @@ export function describe(L, book) {
   const scores = chordScores(L, book);
   let best = null, bs = 0;
   for (const [name, s] of scores) if (s > bs) { bs = s; best = name; }
-  if (best && bs >= TUNE.chordMin + 0.05) return best;
+  if (best && bs >= TUNE.chordMin + 0.05) return shapeName(best, book.capo || 0); // the shape you'd play
   const sal = noteStrengths(L);
   let i = 0;
   for (let k = 1; k < sal.length; k++) if (sal[k] > sal[i]) i = k;
@@ -279,9 +282,9 @@ function notesNear(notes, t) {
 // Everything here is in tape seconds (time since the microphone opened); the game converts to
 // song time. A cue is { kind: "chord", name } or { kind: "notes", notes: [{ t, midi }] } (song times).
 export class Judge {
-  constructor(songChordNames, tune = TUNE) {
+  constructor(songChordNames, tune = TUNE, capo = 0) {
     this.tune = tune;
-    this.book = chordBook(songChordNames);
+    this.book = chordBook(songChordNames, capo);
     this.onsets = []; // { t, song, used }
   }
   reset() { this.onsets = []; }

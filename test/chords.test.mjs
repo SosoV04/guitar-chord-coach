@@ -3,6 +3,7 @@
 import { makeSong, accuracy, SR } from "./songsim.mjs";
 import { chordTrack } from "../js/chordtrack.js";
 import { Recorder, chordsFromRecording } from "../js/detect.js";
+import { suggestCapo } from "../js/chords.js";
 
 let failed = false;
 const check = (label, value, need) => {
@@ -40,5 +41,15 @@ check("worst song", Math.min(...scores), 0.6);
   check("YouTube re-read: heard parts covered", Math.min(1, covered.reduce((a, [x, y]) => a + y - x, 0) / (song.duration - (skipTo - skipFrom))), 0.9);
   const heardTruth = song.truth.filter((c) => c.t >= skipTo);
   check("YouTube re-read: chords after the jump", accuracy(chords.filter((c) => c.t >= skipTo - 1), [{ t: skipTo, name: song.truth.filter((c) => c.t <= skipTo).pop().name }, ...heardTruth]), 0.8);
+}
+// 3. a capo song: G, Cadd9, Em, D shapes with a capo on fret 4 sound like B, E, G#m, F#.
+// The chords are read as they sound, and the capo suggestion should bring back the shapes.
+for (const capo of [2, 4]) {
+  const song = makeSong(40 + capo, { capo, intro: 0, outro: false });
+  const { chords } = await chordTrack(song.mono, SR);
+  check(`capo ${capo} song: sounding chords read correctly`, accuracy(chords, song.truth), 0.8);
+  const tip = suggestCapo(chords);
+  const shapes = tip ? tip.shapes.join(" ") : "none";
+  check(`capo ${capo} song: suggests capo ${capo} (got ${tip?.capo ?? "none"}: ${shapes})`, tip?.capo === capo && tip.allOpen ? 1 : 0, 1);
 }
 process.exit(failed ? 1 : 0);
