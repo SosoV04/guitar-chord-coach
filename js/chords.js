@@ -118,7 +118,7 @@ export function suggestCapo(entries) {
   let best = 0;
   for (let capo = 1; capo <= 7; capo++) if (cost(capo) < cost(best) - 0.5) best = capo;
   if (!best) return null;
-  // shapes in order of how long they're played; a stray misread chord doesn't count against "all open"
+  // shapes in order of how long they're played; a few stray misread chords don't count against "all open"
   const time = new Map();
   chords.forEach((c, i) => {
     const n = shapeName(c.name, best);
@@ -127,5 +127,5 @@ export function suggestCapo(entries) {
   const total = [...time.values()].reduce((a, b) => a + b, 0);
   const shapes = [...time.keys()].sort((a, b) => time.get(b) - time.get(a));
   const open = shapes.filter((n) => difficulty(n) <= 0.5).reduce((a, n) => a + time.get(n), 0);
-  return { capo: best, shapes, allOpen: open >= total * 0.9 };
+  return { capo: best, shapes, allOpen: open >= total * 0.8 };
 }

@@ -1,6 +1,6 @@
 // Reads the chords of simulated songs (guitar, bass, drums, a singer, talking) and checks how
 // much of each song gets the right chord. Run: node test/chords.test.mjs
-import { makeSong, accuracy, SR } from "./songsim.mjs";
+import { makeSong, makeTutorial, lessonScore, accuracy, SR } from "./songsim.mjs";
 import { chordTrack } from "../js/chordtrack.js";
 import { Recorder, chordsFromRecording } from "../js/detect.js";
 import { suggestCapo } from "../js/chords.js";
@@ -51,5 +51,21 @@ for (const capo of [2, 4]) {
   const tip = suggestCapo(chords);
   const shapes = tip ? tip.shapes.join(" ") : "none";
   check(`capo ${capo} song: suggests capo ${capo} (got ${tip?.capo ?? "none"}: ${shapes})`, tip?.capo === capo && tip.allOpen ? 1 : 0, 1);
+}
+// 4. a guitar lesson video: lots of talking, single chords shown one at a time, then the song,
+// all with a capo on 4. Talking shouldn't turn into chords, and the capo should be spotted.
+{
+  let right = 0, junk = 0, capoOk = 0;
+  for (const s of [1, 2, 3, 4]) {
+    const tut = makeTutorial(s, 4);
+    const { chords } = await chordTrack(tut.mono, SR);
+    const r = lessonScore(chords, tut.truth);
+    right += r.right / 4; junk += r.junk;
+    const tip = suggestCapo(chords);
+    if (tip?.capo === 4 && tip.allOpen) capoOk++;
+  }
+  check("lesson videos: chords right while playing", right, 0.9);
+  check(`lesson videos: no chords while talking (${junk} stray in 4 videos)`, junk <= 4 ? 1 : 0, 1);
+  check(`lesson videos: capo 4 spotted (${capoOk} of 4)`, capoOk / 4, 1);
 }
 process.exit(failed ? 1 : 0);

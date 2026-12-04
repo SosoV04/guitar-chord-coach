@@ -420,7 +420,10 @@ function openSong(s) {
   lastActive = -2;
   $("pa-title").value = s.title === "Untitled song" ? "" : s.title;
   $("pa-url").value = s.videoId ? `https://www.youtube.com/watch?v=${s.videoId}` : "";
-  $("pa-status").textContent = "";
+  // songs captured before the capo setting existed (or before the capo was spotted)
+  const capoNote = autoCapo(s);
+  if (capoNote) persist();
+  $("pa-status").textContent = capoNote.trim();
   renderCapo();
   try { localStorage.setItem("current-song", s.id); } catch { /* ignore */ }
   renderSongList();

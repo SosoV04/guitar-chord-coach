@@ -18,6 +18,10 @@ export const TUNE = {
   noChord: 0.55,   // score of "no chord" (talking, silence, drums alone)
   bass: 0.5,       // bonus for the chord's root being the lowest note
   minBeats: 2,     // a chord shorter than this many steps is folded into its neighbour
+  talk: 0.65,     // chord scores are multiplied by this on beats that sound like talking
+  steady: 0.8,     // ...which is when the notes change more than this from moment to moment
+  keyShare: 0.6,   // if this much of the song fits one key,
+  offKey: 0.12,    // chords outside that key lose this much score
   split: 1,        // steps per beat
 };
 
@@ -185,14 +189,45 @@ for (let root = 0; root < 12; root++) {
 function unit(v) { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); }
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 
-// score of each chord (and "no chord" last) for one beat
-function beatScores(f, tune) {
+// score of each chord (and "no chord" last) for one beat.
+// inKey: null, or a Set of the chord names that belong to the song's key.
+function beatScores(f, tune, inKey = null) {
   const total = f.treble.reduce((a, b) => a + b, 0);
   const c = unit(f.treble);
   const btotal = f.bass.reduce((a, b) => a + b, 0) || 1;
-  const out = TEMPLATES.map((t) => (total > 0 ? dot(c, t.v) + tune.bass * (f.bass[t.root] / btotal) : 0));
+  // talking: one voice gliding around, so the notes keep changing and few sound at once.
+  // A strummed chord holds the same 3+ notes for the whole beat.
+  const talky = f.steady < tune.steady || f.notes < 2.2;
+  const out = TEMPLATES.map((t) => {
+    if (total <= 0) return 0;
+    let s = dot(c, t.v) + tune.bass * (f.bass[t.root] / btotal);
+    if (talky) s *= tune.talk;
+    if (inKey && !inKey.has(t.name)) s -= tune.offKey;
+    return s;
+  });
   out.push(tune.noChord);
   return out;
+}
+
+// The chords of each major key (and its relative minor): I ii iii IV V vi, plus the two
+// borrowed chords pop and worship songs use most (bVII and a major II).
+function keyChords(root) {
+  const n = (x, q = "") => NAMES[(root + x) % 12] + q;
+  return new Set([n(0), n(2, "m"), n(4, "m"), n(5), n(7), n(9, "m"), n(10), n(2)]);
+}
+// Which key fits these chords (with how long each lasts) best; null if none clearly does.
+function findKey(chords, tune) {
+  const total = chords.reduce((a, c) => a + c.dur, 0);
+  if (!total) return null;
+  let best = null;
+  for (let root = 0; root < 12; root++) {
+    const set = keyChords(root);
+    // the core six count fully, the borrowed two only a little
+    const core = new Set([...set].slice(0, 6));
+    const fit = chords.reduce((a, c) => a + (core.has(c.name) ? c.dur : set.has(c.name) ? c.dur * 0.3 : 0), 0) / total;
+    if (!best || fit > best.fit) best = { root, set, fit };
+  }
+  return best.fit >= tune.keyShare ? best : null;
 }
 
 // Most likely chord on every beat, all at once (Viterbi).
@@ -240,7 +275,12 @@ export async function chordTrack(mono, sr, onProgress = () => {}, tune = TUNE) {
     for (let i = 0; i < N; i++) { re[i] = mono[start + i] * win[i]; im[i] = 0; }
     fft(re, im);
     for (let k = 0; k < N / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
-    frames.push({ t: (start + N / 2) / sr, ...notesInFrame(mag, sr, N) });
+    const f = notesInFrame(mag, sr, N);
+    const tot = f.treble.reduce((a, b) => a + b, 0) || 1;
+    f.notes = f.treble.filter((x) => x / tot > 0.12).length; // how many notes are clearly sounding
+    const prev = frames[frames.length - 1];
+    f.steady = prev ? dot(unit(f.treble), unit(prev.treble)) : 1; // same notes as a moment ago?
+    frames.push({ t: (start + N / 2) / sr, ...f });
     if (performance.now() - last > 40) { onProgress(0.15 + 0.8 * (start / mono.length)); await pause(); last = performance.now(); }
   }
   if (!frames.length || beats.length < 2) return { chords: [], beats: found.beats, bpm };
@@ -252,11 +292,21 @@ export async function chordTrack(mono, sr, onProgress = () => {}, tune = TUNE) {
     const inside = frames.filter((f) => f.t >= t0 && f.t < t1);
     const use = inside.length ? inside : [frames.reduce((a, f) => (Math.abs(f.t - (t0 + t1) / 2) < Math.abs(a.t - (t0 + t1) / 2) ? f : a))];
     const treble = new Array(12).fill(0), bass = new Array(12).fill(0);
-    let loud = 0;
-    for (const f of use) { f.treble.forEach((x, i) => { treble[i] += x; }); f.bass.forEach((x, i) => { bass[i] += x; }); loud += f.energy; }
-    perBeat.push(loud / use.length < quiet ? { treble: new Array(12).fill(0), bass } : { treble, bass });
+    let loud = 0, steady = 0, notes = 0;
+    for (const f of use) {
+      f.treble.forEach((x, i) => { treble[i] += x; });
+      f.bass.forEach((x, i) => { bass[i] += x; });
+      loud += f.energy; steady += f.steady; notes += f.notes;
+    }
+    const n = use.length;
+    perBeat.push({ treble: loud / n < quiet ? new Array(12).fill(0) : treble, bass, steady: steady / n, notes: notes / n });
   }
-  const path = bestPath(perBeat.map((f) => beatScores(f, tune)), tune);
+  // first pass: any chord. Then find the song's key and go again, keeping out chords that
+  // don't belong to it unless the sound really insists (talking, noise and passing notes
+  // otherwise turn into stray chords)
+  let path = bestPath(perBeat.map((f) => beatScores(f, tune)), tune);
+  const key = findKey(runsOf(path, beats).filter((r) => r.k < TEMPLATES.length).map((r) => ({ name: TEMPLATES[r.k].name, dur: r.dur })), tune);
+  if (key) path = bestPath(perBeat.map((f) => beatScores(f, tune, key.set)), tune);
   // tidy: fold very short chords into the one before
   const runs = [];
   path.forEach((k, b) => { if (!runs.length || runs[runs.length - 1].k !== k) runs.push({ k, b, n: 1 }); else runs[runs.length - 1].n++; });
@@ -270,9 +320,21 @@ export async function chordTrack(mono, sr, onProgress = () => {}, tune = TUNE) {
   for (const r of kept) {
     const name = r.k < TEMPLATES.length ? TEMPLATES[r.k].name : null;
     // the first chord starts with the first strum, not at the start of the beat grid
-    const t = Math.round(Math.max(beats[r.b], chords.length ? 0 : found.firstSound) * 100) / 100;
+    const nextT = beats[kept[kept.indexOf(r) + 1]?.b] ?? Infinity;
+    const first = !chords.length && found.firstSound < nextT ? found.firstSound : 0;
+    const t = Math.round(Math.max(beats[r.b], first) * 100) / 100;
     if (name && chords[chords.length - 1]?.name !== name) chords.push({ t, name }); // gaps (talking, silence) are skipped
   }
   onProgress(1);
-  return { chords, beats: found.beats, bpm };
+  return { chords, beats: found.beats, bpm, key: key ? NAMES[key.root] : null };
+}
+
+function runsOf(path, beats) {
+  const runs = [];
+  path.forEach((k, b) => {
+    const dur = (beats[b + 1] ?? beats[b] + 0.5) - beats[b];
+    if (runs.length && runs[runs.length - 1].k === k) runs[runs.length - 1].dur += dur;
+    else runs.push({ k, dur });
+  });
+  return runs;
 }

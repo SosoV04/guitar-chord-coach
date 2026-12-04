@@ -82,9 +82,27 @@ function sing(buf, t, dur, midi, amp) {
   }
 }
 
+// speech: syllables whose pitch glides (100-200 Hz voices), with breathy noise and pauses
 function talk(buf, t, dur, amp) {
-  for (let s = t; s < t + dur; s += 0.18 + rand() * 0.2) sing(buf, s, 0.15 + rand() * 0.1, 45 + Math.floor(rand() * 10), amp * 0.7);
-  noise(buf, t, amp * 0.1, dur, true);
+  let s = t;
+  while (s < t + dur) {
+    const syl = 0.08 + rand() * 0.22;
+    const f0 = 100 + rand() * 100, glide = (rand() - 0.5) * 0.5;
+    const at = Math.round(s * SR), n = Math.round(syl * SR);
+    let ph = 0, y1 = 0, y2 = 0;
+    const fm = 400 + rand() * 1400, r = 0.93, w = 2 * Math.PI * fm / SR;
+    for (let i = 0; i < n && at + i < buf.length; i++) {
+      const env = Math.sin(Math.PI * i / n);
+      ph += 2 * Math.PI * f0 * (1 + glide * i / n) / SR;
+      let x = 0;
+      for (let h = 1; h <= 12; h++) x += Math.sin(h * ph) / h;
+      x += 0.3 * (rand() * 2 - 1);
+      const y = x + 2 * r * Math.cos(w) * y1 - r * r * y2;
+      y2 = y1; y1 = y;
+      buf[at + i] += amp * env * (0.4 * x + 0.06 * y);
+    }
+    s += syl + (rand() < 0.15 ? 0.3 + rand() * 0.5 : 0.02 + rand() * 0.08);
+  }
 }
 
 const KEYS_MAJ = [[0, ""], [5, ""], [7, ""], [9, "m"]];             // I IV V vi
@@ -159,4 +177,63 @@ export function accuracy(found, truth) {
     if (plain(at(found, t)) === plain(at(truth, t))) ok++;
   }
   return ok / n;
+}
+
+// A guitar lesson video: talking, showing single chords, then playing the song (with a capo),
+// more talking, playing again. Truth has name: null while there's no chord being played.
+export function makeTutorial(s, capo = 4) {
+  setSeed(s * 7 + 1);
+  const parts = [];
+  const add = (mono, truth) => {
+    const off = parts.reduce((a, p) => a + p.mono.length, 0) / SR;
+    parts.push({ mono, truth: truth.map((c) => ({ t: c.t + off, name: c.name })) });
+  };
+  const talkPart = (dur) => { const m = new Float32Array(Math.round(dur * SR)); talk(m, 0.2, dur - 0.4, 0.05); add(m, [{ t: 0, name: null }]); };
+  const NOTE2 = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+  // demo: "this is the C chord" -> strum it twice, talk
+  const demo = (shape, frets) => {
+    const m = new Float32Array(Math.round(5 * SR));
+    strum(m, 0.3, frets.map((f) => (f < 0 ? f : f + capo)), 0.12, false, 2.3);
+    strum(m, 1.3, frets.map((f) => (f < 0 ? f : f + capo)), 0.1, false, 2.3);
+    talk(m, 2.6, 2.2, 0.05);
+    const pc = (NOTE2.indexOf(shape.replace("m", "")) + capo) % 12;
+    add(m, [{ t: 0.3, name: NOTE2[pc] + (shape.endsWith("m") ? "m" : "") }, { t: 2.4, name: null }]);
+  };
+  talkPart(14);
+  demo("C", [-1, 3, 2, 0, 3, 3]);
+  demo("G", [3, 2, 0, 0, 3, 3]);
+  demo("Em", [0, 2, 2, 0, 0, 0]);
+  talkPart(8);
+  const a = makeSong(s * 3 + 50, { capo, intro: 0, outro: false, bars: 8, band: false, singer: false });
+  add(a.mono, a.truth.slice(0, -1).concat([{ t: a.truth[a.truth.length - 1].t, name: null }]));
+  talkPart(12);
+  const b = makeSong(s * 3 + 51, { capo, intro: 0, outro: false, bars: 8, band: false, singer: true });
+  add(b.mono, b.truth.slice(0, -1).concat([{ t: b.truth[b.truth.length - 1].t, name: null }]));
+  talkPart(6);
+  const total = parts.reduce((x, p) => x + p.mono.length, 0);
+  const mono = new Float32Array(total);
+  let o = 0;
+  const truth = [];
+  for (const p of parts) { mono.set(p.mono, o); o += p.mono.length; truth.push(...p.truth); }
+  const merged = truth.filter((c, i) => i === 0 || c.name !== truth[i - 1].name);
+  merged.push({ t: total / SR, name: null });
+  return { mono, truth: merged, duration: total / SR };
+}
+
+// For lesson videos: how often the chord is right while one is played, and how many chords
+// appear while nobody is playing (talking).
+export function lessonScore(found, truth) {
+  const at = (list, t) => { let c = null; for (const x of list) { if (x.t <= t) c = x.name; else break; } return c; };
+  let ok = 0, n = 0;
+  for (let t = 0; t < truth[truth.length - 1].t; t += 0.1) {
+    const want = at(truth, t);
+    if (!want) continue;
+    n++;
+    if (at(found, t)?.replace("7", "") === want.replace("7", "")) ok++;
+  }
+  const junk = found.filter((c) => {
+    const want = at(truth, c.t), soon = at(truth, c.t + 1), before = at(truth, c.t - 1);
+    return !want && !soon && !before; // well inside a talking stretch
+  }).length;
+  return { right: ok / n, junk };
 }

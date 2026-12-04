@@ -22,6 +22,8 @@ Everything runs in the browser. For uploaded videos the whole soundtrack is deco
 2. **Work out which notes are sounding**, with the overtones of lower notes taken out (otherwise an open G looks like Bm, and minor chords look major).
 3. **Score every major and minor chord on every beat**, with a bonus when the chord's root is the bass note.
 4. **Pick the most likely chord sequence for the whole song at once**: chords tend to last a few beats and change on a beat, so one-off blips between chords disappear.
+5. **Talking gets no chord**: a voice glides from note to note and only one note sounds at a time, while a strummed chord holds the same 3+ notes for the whole beat. Beats that sound like talking are marked down, so lesson videos don't fill up with stray chords.
+6. **Stay in the key**: songs mostly use the 6 chords of one key. After a first pass it works out the key and goes again, keeping out chords that don't belong unless the sound really insists.
 
 For YouTube, chords appear live while the video plays (a quick moment-by-moment guess, `js/detect.js`), and the sound is kept by video time. When you stop listening or the video ends, everything that was heard is read again with the beat-by-beat method above and the chords are replaced with the lined-up version. It works best on songs where the guitar is clear; tutorial videos with a lot of talking may still need a few fixes by hand. `node test/chords.test.mjs` checks it on simulated songs (guitar, bass, drums, a singer, talking).
 

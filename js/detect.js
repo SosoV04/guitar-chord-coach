@@ -78,6 +78,18 @@ export function matchChord({ chroma, bass, energy }, current = null, minScore = 
   return best;
 }
 
+// One live guess. state keeps the last frame's notes: when they keep changing from one
+// moment to the next (a voice talking or singing a melody) it's not a strummed chord.
+export function liveGuess(frame, state) {
+  const n = Math.hypot(...frame.chroma) || 1;
+  const c = frame.chroma.map((x) => x / n);
+  const steady = state.prevChroma ? c.reduce((a, x, i) => a + x * state.prevChroma[i], 0) : 1;
+  state.prevChroma = c;
+  state.steadyRun = steady >= 0.85 ? (state.steadyRun ?? 0) + 1 : 0;
+  if (state.steadyRun < 1) return null;
+  return matchChord(frame, state.smoother?.current ?? null);
+}
+
 // Turns a stream of per-frame guesses into steady chord changes.
 // A chord counts once it wins at least 3 of the last 7 frames and most of the frames where
 // any chord was heard (gaps between strums don't count against it).
@@ -155,7 +167,7 @@ export class ChordDetector {
     }
     this.analyser.getFloatFrequencyData(this.buf);
     const frame = chromaFromSpectrum(this.buf, this.ctx.sampleRate, this.analyser.fftSize);
-    const m = matchChord(frame, this.smoother.current);
+    const m = liveGuess(frame, this);
     this.onFrame?.(m?.name ?? null, m?.score ?? 0, true);
     const change = this.smoother.push(t, m?.name ?? null);
     if (change) this.onChord(change.name, change.t);
