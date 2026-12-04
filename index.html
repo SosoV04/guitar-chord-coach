@@ -147,10 +147,10 @@
           <button class="secondary">Load</button>
         </form>
         <div class="tab-import">
-          <label class="secondary file-btn">📄 Import a tab<input type="file" id="pa-tabfile" accept=".musicxml,.xml,.txt,.json,text/plain,application/xml,application/json" hidden></label>
+          <label class="secondary file-btn">📄 Import a tab<input type="file" id="pa-tabfile" accept=".musicxml,.xml,.txt,.json,.pdf,text/plain,application/xml,application/json,application/pdf,image/*" hidden></label>
           <details class="howto paste">
-            <summary>Paste a text tab</summary>
-            <p class="hint">Copy the tab from a website (the six lines starting with e|, B|, G|, D|, A|, E|) and paste it here.</p>
+            <summary>Paste a text tab or chords</summary>
+            <p class="hint">Copy the tab from a website (the six lines starting with e|, B|, G|, D|, A|, E|) and paste it here. Chords work too: chords written above the lyrics, [G]ChordPro, or just a list like “G C Em Am”. Add a strumming pattern line like “d du udu” and “6/8” if the song is in 6/8.</p>
             <textarea id="pa-tabtext" rows="8" spellcheck="false" placeholder="e|-----------------|&#10;B|-----------------|&#10;G|-----4---4h6p4---|&#10;D|---6---6---------|&#10;A|-6---------------|&#10;E|-----------------|"></textarea>
             <button class="secondary" id="pa-tabpaste">Use this tab</button>
           </details>
@@ -158,7 +158,8 @@
             <summary>Which tab files work?</summary>
             <p><b>Best:</b> a <b>MusicXML</b> file (.musicxml or .xml). Guitar Pro, MuseScore, TuxGuitar and Songsterr can all export one ("Export → MusicXML"). It has the exact rhythm, hammer-ons and pull-offs.</p>
             <p><b>Also works:</b> plain text tabs copied from a website. Text tabs don't say exactly how long each note is, so after importing, adjust the tempo to line it up with the video.</p>
-            <p>A picture or PDF of sheet music can't be read reliably yet. Send it to me in the project and I'll turn it into a file you can import.</p>
+            <p><b>PDFs and pictures:</b> a tab or chord sheet saved as a <b>PDF</b> is read exactly. A <b>photo or screenshot</b> of a tab or chord chart is read with text recognition, then shown in the box above so you can check it and fix anything before using it. Straight-on screenshots work much better than photos of paper.</p>
+            <p>Sheet music (notes on a staff, not tab numbers) can't be read yet.</p>
           </details>
         </div>
         <details class="howto">
@@ -207,8 +208,8 @@
       </div>
 
       <div class="tab-sync" id="pa-tabsync" hidden>
-        <strong>Line the tab up with the video</strong>
-        <p class="hint">Play the video and pause right where the first note of the riff is played, then press <b>Start the tab here</b>. If the tab gets ahead of or behind the video later on, change the tempo.</p>
+        <strong id="ts-title">Line the tab up with the video</strong>
+        <p class="hint" id="ts-hint">Play the video and pause right where the first note of the riff is played, then press <b>Start the tab here</b>. If the tab gets ahead of or behind the video later on, change the tempo.</p>
         <div class="row">
           <button class="primary" id="ts-now">⏱ Start the tab here</button>
           <button class="secondary" data-shift="-0.1">◀ 0.1s</button>

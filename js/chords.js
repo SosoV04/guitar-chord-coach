@@ -31,6 +31,8 @@ export const CHORDS = [
   { name: "Asus2", group: "Next steps", frets: [-1, 0, 2, 2, 0, 0], fingers: [0, 0, 1, 2, 0, 0] },
   { name: "Dsus2", group: "Next steps", frets: [-1, -1, 0, 2, 3, 0], fingers: [0, 0, 0, 1, 3, 0] },
   { name: "Cadd9", group: "Next steps", frets: [-1, 3, 2, 0, 3, 0], fingers: [0, 2, 1, 0, 3, 0] },
+  { name: "C/E", group: "Next steps", frets: [0, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0], tip: "A C chord with the open low E ringing in the bass: strum all six strings." },
+  { name: "F (open)", group: "Next steps", frets: [-1, 3, 3, 2, 1, 0], fingers: [0, 3, 4, 2, 1, 0], tip: "The easy open F from worship charts: no barre, the high e rings open." },
 ];
 
 export const GROUPS = ["Start here", "Sevenths", "Next steps"];

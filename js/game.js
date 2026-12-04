@@ -6,6 +6,7 @@ import { AudioTape, OnsetTracker, Judge, spectrumOf, describe, TUNE } from "./he
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
 import { findChord, shapeName } from "./chords.js";
 import { readiness } from "./readiness.js";
+import { strumTimes } from "./tab.js";
 
 const $ = (id) => document.getElementById(id);
 const PPS = 170;          // pixels per second the tab moves
@@ -59,13 +60,28 @@ function buildView(song) {
   const capo = song.capo || 0;
   const entries = [...song.chords].sort((x, y) => x.t - y.t);
   const cues = [];
+  // a chord chart with a strumming pattern: every down-strum is checked against its chord
+  const pattern = song.tab && !song.tab.notes?.length ? strumTimes(song.tab) : [];
   for (const c of entries) {
     if (c.note) {
       const last = cues[cues.length - 1];
       const dot = { s: c.note.s, f: c.note.f, t: c.t, tech: c.tech };
-      // fast single notes (riffs) are checked a beat at a time, not one by one
-      if (last?.notes && c.t - last.t < 0.45) { last.dots.push(dot); last.names.add(c.name); continue; }
+      // From a tab, every picked note is checked on its own; a hammer-on, pull-off, slide or
+      // bend isn't picked, so it rides along with the note before it.
+      // Notes tapped in by hand are less exact, so fast ones are checked a beat at a time.
+      const joins = song.tab ? !!c.tech : c.t - last?.t < 0.45;
+      if (last?.notes && joins) { last.dots.push(dot); last.names.add(c.name); continue; }
       cues.push({ t: c.t, notes: true, name: c.name, names: new Set([c.name]), dots: [dot], status: "pending" });
+    } else if (pattern.length && c.tab) {
+      // with a capo you play (and see) a lower shape than the chord that sounds
+      const shape = findChord(shapeName(c.name, capo));
+      const nextChord = entries.find((x) => !x.note && x.t > c.t + 0.01);
+      const downs = pattern.filter((p) => !p.up && p.t >= c.t - 0.01 && p.t < (nextChord?.t ?? Infinity) - 0.01);
+      downs.forEach((p, i) => cues.push({
+        t: p.t, name: shapeName(c.name, capo), sounds: c.name, status: "pending", strum: true,
+        // the shape is drawn once, on the first strum of the chord
+        dots: shape && i === 0 ? shape.frets.map((f, s) => ({ s, f, t: p.t, finger: f > 0 ? (shape.fingers?.[s] ?? -1) : 0 })).filter((d) => d.f >= 0) : [],
+      }));
     } else {
       // c.name is the chord that sounds; with a capo you play (and see) a lower shape
       const shape = findChord(shapeName(c.name, capo));
@@ -76,8 +92,10 @@ function buildView(song) {
     }
   }
   for (const c of cues) {
-    if (!c.notes) { c.spec = { kind: "chord", name: c.sounds }; continue; }
-    c.spec = { kind: "notes", notes: c.dots.map((d) => ({ t: d.t, midi: OPEN_MIDI[d.s] + d.f })) };
+    if (!c.notes) { c.spec = { kind: "chord", name: c.sounds ?? c.name }; continue; }
+    // judge the picked note(s), not the hammer-ons/pull-offs that follow without a pick
+    const picked = c.dots.filter((d) => !d.tech);
+    c.spec = { kind: "notes", notes: (picked.length ? picked : c.dots).map((d) => ({ t: d.t, midi: OPEN_MIDI[d.s] + d.f })) };
     c.pcs = new Set(c.dots.map((d) => (OPEN_MIDI[d.s] + d.f) % 12));
     c.name = [...c.names].join(" ");
     // one finger per fret, starting from the lowest fretted note around here
@@ -99,7 +117,8 @@ function buildView(song) {
   const small = gaps[Math.floor(gaps.length * 0.1)] ?? 1;
   const pps = Math.max(170, Math.min(520, 34 / small));
   // strum arrows: picks from a tab, detected strums, or one down-strum per chord
-  const strums = song.tab
+  const strums = pattern.length ? pattern.map((p) => ({ t: p.t, up: p.up }))
+    : song.tab
     ? dots.filter((d) => !d.tech && d.cue.notes).map((d) => ({ t: d.t, up: false, pick: true }))
       .concat(cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false })))
     : song.strums?.length ? song.strums : cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false }));
