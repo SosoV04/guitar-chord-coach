@@ -10,6 +10,7 @@ import { initGame, stopRun, refreshGame } from "./game.js";
 import { coverage } from "./readiness.js";
 import { parseAnyTab, parseTextOrChords, tabEntries, strumTimes } from "./tab.js";
 import { readTabFrom, isScannable } from "./tabscan.js";
+import { ORDER_ID, sortSongs } from "./order.js";
 import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +18,8 @@ const STORE = "songs";
 
 // ---------- storage ----------
 function loadSongs() {
-  try { return JSON.parse(localStorage.getItem(STORE)) ?? []; } catch { return []; }
+  // (an older version of the app could mistake the synced song order for a song; drop it)
+  try { return (JSON.parse(localStorage.getItem(STORE)) ?? []).filter((s) => s?.id !== ORDER_ID); } catch { return []; }
 }
 function saveSongs() {
   try { localStorage.setItem(STORE, JSON.stringify(songs)); } catch { /* ignore */ }
@@ -405,7 +407,7 @@ function persist() {
 function renderSongList() {
   const sel = $("pa-songs");
   sel.innerHTML = songs.length
-    ? songs.map((s) => `<option value="${s.id}">${s.file ? "📁 " : ""}${esc(s.title || "Untitled song")}</option>`).join("")
+    ? sortSongs(songs).map((s) => `<option value="${s.id}">${s.file ? "📁 " : ""}${esc(s.title || "Untitled song")}</option>`).join("")
     : `<option value="">No saved songs yet</option>`;
   if (song && songs.some((s) => s.id === song.id)) sel.value = song.id;
   $("pa-delete").hidden = !(song && songs.some((s) => s.id === song.id));
@@ -1003,6 +1005,8 @@ export function initPlayAlong() {
       else renderSongList();
     },
   });
+
+  document.addEventListener("song-order-changed", renderSongList);
 
   initGame({ media, getSong: () => song, beforeStart: () => stopListening() });
 
