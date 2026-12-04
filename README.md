@@ -16,7 +16,19 @@ A small web app for learning guitar chords fast, and (coming soon) playing along
 - **Play along with YouTube**: paste a YouTube link, press **Listen & detect chords**, share the tab's audio and play the video. Chords are detected in your browser as the song plays and shown with diagrams (current and next chord). Songs are saved, so the second time through the chords appear right on cue. You can fix any chord by hand.
 
 ## How chord detection works
-Everything runs in the browser (`js/detect.js`). For uploaded videos the soundtrack is decoded and analysed in one go, faster than real time. For YouTube, the tab's audio goes through an FFT, gets folded into a 12-note "chroma" profile, and is matched against major and minor chord templates. A chord is only added once it has held steady for about a second, which filters out talking and noise. It works best on songs where the guitar is clear; tutorial videos with a lot of talking will need a few fixes by hand.
+Everything runs in the browser. For uploaded videos the whole soundtrack is decoded and read in one go, faster than real time, the way chord sites do it (`js/chordtrack.js`):
+1. **Find the beat**: the tempo and where each beat falls, from the moments new sound starts.
+2. **Work out which notes are sounding**, with the overtones of lower notes taken out (otherwise an open G looks like Bm, and minor chords look major).
+3. **Score every major and minor chord on every beat**, with a bonus when the chord's root is the bass note.
+4. **Pick the most likely chord sequence for the whole song at once**: chords tend to last a few beats and change on a beat, so one-off blips between chords disappear.
+
+For YouTube, chords appear live while the video plays (a quick moment-by-moment guess, `js/detect.js`), and the sound is kept by video time. When you stop listening or the video ends, everything that was heard is read again with the beat-by-beat method above and the chords are replaced with the lined-up version. It works best on songs where the guitar is clear; tutorial videos with a lot of talking may still need a few fixes by hand. `node test/chords.test.mjs` checks it on simulated songs (guitar, bass, drums, a singer, talking).
+
+### Capo songs
+Lots of tutorials put a capo on and play easy shapes (G, Cadd9, Em, D with a capo on fret 4 sound like B, E, G#m, F#). The detector hears the chords that *sound*, so each song has a **Capo** setting next to Speed: set it to the video's capo and every name, diagram, neck view and game cue shows the shape you actually play ("C · capo 4 · sounds like E"). After chords are found, if one capo turns the whole song into open beginner shapes, it's switched on automatically, and otherwise suggested ("Easier with capo 4"). The capo syncs with the song.
+
+## How the game listens to you
+The game always knows what you should be playing, so it doesn't guess the chord from scratch (`js/hear.js`). It listens for the moment you strum or pick (a sudden jump above the room's background level, which it learns by itself), then looks at the sound *after* that strum only and compares it with what that chord shape, or that exact tab note, sounds like on a guitar, including each string's overtones. A chord counts if it's close to the shape and not closer to another chord in the song (A7 played as plain A is fine). That means a chord still ringing from before, talking, or the wrong chord doesn't score, and your timing comes from the strum itself. `node test/hear.test.mjs` plays simulated guitar into it (right, sloppy and wrong chords, talking, silence, riffs) and checks the verdicts.
 
 ## Running it
 It's a plain static site with no build step. Open it on GitHub Pages, or run `python3 -m http.server` in this folder and visit http://localhost:8000.
