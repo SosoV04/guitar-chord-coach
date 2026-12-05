@@ -122,34 +122,73 @@ const CHORD_RE = /^[A-G](?:#|b)?(?:maj7|maj|m7|min|m|dim7|dim|aug|sus2|sus4|sus|
 export const isChordName = (w) => CHORD_RE.test(w);
 
 export function chordNamesIn(text) {
-  const out = [];
   const bracketed = [...text.matchAll(/\[([A-G][^\]\s]{0,12})\]/g)].map((m) => m[1]).filter(isChordName);
   if (bracketed.length) return bracketed; // ChordPro
-  for (const raw of text.replace(/\r/g, "").split("\n")) {
-    // "F (open)" is how some charts write the easy F; keep it as one name
-    const line = raw.replace(/\b([A-G](?:#|b)?)\s*\(open\)/g, "$1(open)");
-    const words = line.trim().split(/[\s|,]+/).filter((w) => w && !/^[-–—.:/x\d()]+$/i.test(w) && !/^x\d+$/i.test(w));
-    if (!words.length) continue;
-    const names = words.map((w) => w.replace(/\(open\)$/, "")).filter(isChordName);
-    // a chord line is (almost) nothing but chord names; lyrics lines are skipped
-    if (names.length && names.length >= words.length * 0.75) {
-      words.forEach((w) => { const n = w.replace(/\(open\)$/, ""); if (isChordName(n)) out.push(w.endsWith("(open)") ? `${n} (open)` : n); });
+  return text.replace(/\r/g, "").split("\n").flatMap(chordLine);
+}
+
+// The chord names on one line, or [] if it isn't a chord line (lyrics, headings, notes).
+function chordLine(raw) {
+  // "F (open)" is how some charts write the easy F; keep it as one name
+  const line = raw.replace(/\b([A-G](?:#|b)?)\s*\(open\)/g, "$1(open)");
+  const words = line.trim().split(/[\s|,]+/).filter((w) => w && !/^[-–—.:/x\d()]+$/i.test(w) && !/^x\d+$/i.test(w));
+  if (!words.length) return [];
+  const names = words.map((w) => w.replace(/\(open\)$/, "")).filter(isChordName);
+  // a chord line is (almost) nothing but chord names; lyrics lines are skipped
+  if (!names.length || names.length < words.length * 0.75) return [];
+  return words.filter((w) => isChordName(w.replace(/\(open\)$/, ""))).map((w) => (w.endsWith("(open)") ? `${w.replace(/\(open\)$/, "")} (open)` : w));
+}
+
+// Section headings in chord charts: "Verse 1", "[Chorus]", "Pre-Chorus:", "Bridge x2", ...
+const HEADING = /^\s*[[(]?\s*((?:intro|verse|pre-?\s?chorus|chorus|refrain|bridge|tag|interlude|instrumental|turnaround|outro|ending|coda|vamp|breakdown|hook)(?:\s*\d+)?)\s*[\])]?\s*:?\s*(?:[x×]\s*(\d))?\s*$/i;
+
+// A chord chart split into its sections, in the order the chart plays them. A heading with no
+// chords under it ("[Chorus]") repeats the section of that name. Returns null if the chart
+// has no headings.
+export function chartSections(text) {
+  const sections = [], order = [];
+  let cur = null;
+  const key = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const close = () => {
+    if (!cur) return;
+    if (cur.chords.length) { sections.push(cur); for (let r = 0; r < cur.times; r++) order.push(sections.length - 1); }
+    else {
+      // a repeat: the last section with this name (or, for "Chorus 2", any chorus)
+      const k = key(cur.name), base = k.replace(/\d+$/, "");
+      let i = sections.map((s) => key(s.name)).lastIndexOf(k);
+      if (i < 0) i = sections.map((s) => key(s.name).replace(/\d+$/, "")).lastIndexOf(base);
+      if (i >= 0) for (let r = 0; r < cur.times; r++) order.push(i);
     }
+    cur = null;
+  };
+  for (const raw of text.replace(/\r/g, "").split("\n")) {
+    const h = HEADING.exec(raw);
+    if (h) { close(); cur = { name: h[1].replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase()), chords: [], times: Number(h[2]) || 1 }; continue; }
+    const names = chordLine(raw);
+    if (!names.length) continue;
+    if (!cur) cur = { name: "Intro", chords: [], times: 1 };
+    cur.chords.push(...names);
   }
-  return out;
+  close();
+  if (!order.length || (sections.length === 1 && sections[0].name === "Intro")) return null;
+  return { sections: sections.map(({ name, chords }) => ({ name, chords })), order };
 }
 
 export function parseChordChart(text) {
-  const names = chordNamesIn(text);
+  const parts = chartSections(text);
+  const names = parts ? parts.order.flatMap((i) => parts.sections[i].chords) : chordNamesIn(text);
   if (!names.length) throw new Error("I couldn't find any tab lines or chord names. Paste the six lines that start with e|, B|, G|, D|, A|, E|, or the chords of the song.");
   // 6/8 counts in eighth notes, six to a bar; anything else counts four beats to a bar
   const sixEight = /\b6\s*\/\s*8\b/.test(text);
   const bar = sixEight ? 6 : 4;
-  return {
+  const out = {
     title: "", bpm: sixEight ? 120 : 80, offset: 0, notes: [], barBeats: bar,
     strum: strumPatternIn(text),
     chords: names.map((name, i) => ({ beat: i * bar, name })),
   };
+  // the sections, to time the chart to a recording later (no headings: one section that repeats)
+  out.chart = parts ?? { sections: [{ name: "Song", chords: names }], order: [0] };
+  return out;
 }
 
 // A strumming pattern written under the counts, like
@@ -170,6 +209,22 @@ export function strumTimes(tab) {
   if (!pattern || tab.notes?.length) return [];
   const chords = tab.chords ?? [];
   const out = [];
+  if (tab.barStart !== undefined && chords.length) {
+    // timed from a recording: the pattern repeats bar after bar on the song's own bar lines,
+    // each strum taking whichever chord is playing then
+    const bar = tab.barBeats || 4, end = tab.endBeat ?? chords[chords.length - 1].beat + bar;
+    let ci = 0;
+    for (let b0 = tab.barStart + Math.floor((chords[0].beat - tab.barStart) / bar) * bar; b0 < end; b0 += bar) {
+      [...pattern].forEach((ch, k) => {
+        const beat = b0 + (k * bar) / pattern.length;
+        if ((ch !== "d" && ch !== "u") || beat < chords[0].beat - 0.001 || beat >= end) return;
+        while (ci + 1 < chords.length && chords[ci + 1].beat <= beat + 0.001) ci++;
+        if (!chords[ci].name) return; // a break (talking) in the recording
+        out.push({ t: Math.round(beatTime(tab, beat) * 1000) / 1000, up: ch === "u", name: chords[ci].name });
+      });
+    }
+    return out;
+  }
   chords.forEach((c, i) => {
     const bar = tab.barBeats || 4;
     const len = Math.min(bar, (chords[i + 1]?.beat ?? Infinity) - c.beat);
@@ -243,6 +298,8 @@ export function parseTabJSON(text) {
   if (Array.isArray(tab.map)) out.map = tab.map;
   if (tab.barBeats) out.barBeats = tab.barBeats;
   if (tab.strum) out.strum = tab.strum;
+  if (tab.chart) out.chart = tab.chart;
+  for (const k of ["barStart", "endBeat"]) if (tab[k] !== undefined) out[k] = tab[k];
   return out;
 }
 

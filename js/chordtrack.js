@@ -256,51 +256,10 @@ function bestPath(scores, tune) {
 
 // mono: Float32Array of the soundtrack. Returns { chords: [{ t, name }], beats, bpm }.
 export async function chordTrack(mono, sr, onProgress = () => {}, tune = TUNE) {
-  const found = findBeats(mono, sr);
+  const bf = await beatFeatures(mono, sr, onProgress, tune);
+  if (!bf.perBeat) return { chords: [], beats: bf.found.beats, bpm: bf.found.bpm };
+  const { found, beats, perBeat } = bf;
   const { bpm } = found;
-  // judge chords on half beats, so a change still lands in the right place when the tempo
-  // was read as 2/3 or 3/2 of the real one
-  const beats = tune.split > 1 ? found.beats.flatMap((t, i, a) => {
-    const next = a[i + 1] ?? t + (t - (a[i - 1] ?? t - 0.5));
-    return Array.from({ length: tune.split }, (_, k) => t + (k * (next - t)) / tune.split);
-  }) : found.beats;
-  onProgress(0.15);
-  await pause();
-  // pitch frames: ~0.37 s windows, every ~0.09 s
-  const N = sr <= 24000 ? 8192 : 16384, hop = N / 4;
-  const re = new Float32Array(N), im = new Float32Array(N), win = hann(N), mag = new Float32Array(N / 2);
-  const frames = [];
-  let last = performance.now();
-  for (let start = 0; start + N <= mono.length; start += hop) {
-    for (let i = 0; i < N; i++) { re[i] = mono[start + i] * win[i]; im[i] = 0; }
-    fft(re, im);
-    for (let k = 0; k < N / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
-    const f = notesInFrame(mag, sr, N);
-    const tot = f.treble.reduce((a, b) => a + b, 0) || 1;
-    f.notes = f.treble.filter((x) => x / tot > 0.12).length; // how many notes are clearly sounding
-    const prev = frames[frames.length - 1];
-    f.steady = prev ? dot(unit(f.treble), unit(prev.treble)) : 1; // same notes as a moment ago?
-    frames.push({ t: (start + N / 2) / sr, ...f });
-    if (performance.now() - last > 40) { onProgress(0.15 + 0.8 * (start / mono.length)); await pause(); last = performance.now(); }
-  }
-  if (!frames.length || beats.length < 2) return { chords: [], beats: found.beats, bpm };
-  // average the notes over each beat
-  const quiet = Math.max(...frames.map((f) => f.energy)) * 1e-4;
-  const perBeat = [];
-  for (let b = 0; b < beats.length; b++) {
-    const t0 = beats[b], t1 = beats[b + 1] ?? t0 + (beats[b] - beats[b - 1]);
-    const inside = frames.filter((f) => f.t >= t0 && f.t < t1);
-    const use = inside.length ? inside : [frames.reduce((a, f) => (Math.abs(f.t - (t0 + t1) / 2) < Math.abs(a.t - (t0 + t1) / 2) ? f : a))];
-    const treble = new Array(12).fill(0), bass = new Array(12).fill(0);
-    let loud = 0, steady = 0, notes = 0;
-    for (const f of use) {
-      f.treble.forEach((x, i) => { treble[i] += x; });
-      f.bass.forEach((x, i) => { bass[i] += x; });
-      loud += f.energy; steady += f.steady; notes += f.notes;
-    }
-    const n = use.length;
-    perBeat.push({ treble: loud / n < quiet ? new Array(12).fill(0) : treble, bass, steady: steady / n, notes: notes / n });
-  }
   // first pass: any chord. Then find the song's key and go again, keeping out chords that
   // don't belong to it unless the sound really insists (talking, noise and passing notes
   // otherwise turn into stray chords)
@@ -328,6 +287,69 @@ export async function chordTrack(mono, sr, onProgress = () => {}, tune = TUNE) {
   onProgress(1);
   return { chords, beats: found.beats, bpm, key: key ? NAMES[key.root] : null };
 }
+
+// The beat grid and, for every beat, which notes sound (treble and bass), how steady they are
+// and how many sound at once (talking has few and they keep changing).
+export async function beatFeatures(mono, sr, onProgress = () => {}, tune = TUNE) {
+  const found = findBeats(mono, sr);
+  // judge chords on half beats, so a change still lands in the right place when the tempo
+  // was read as 2/3 or 3/2 of the real one
+  const beats = tune.split > 1 ? found.beats.flatMap((t, i, a) => {
+    const next = a[i + 1] ?? t + (t - (a[i - 1] ?? t - 0.5));
+    return Array.from({ length: tune.split }, (_, k) => t + (k * (next - t)) / tune.split);
+  }) : found.beats;
+  onProgress(0.15);
+  await pause();
+  // pitch frames: ~0.37 s windows, every ~0.09 s
+  const N = sr <= 24000 ? 8192 : 16384, hop = N / 4;
+  const re = new Float32Array(N), im = new Float32Array(N), win = hann(N), mag = new Float32Array(N / 2);
+  const frames = [];
+  let last = performance.now();
+  for (let start = 0; start + N <= mono.length; start += hop) {
+    for (let i = 0; i < N; i++) { re[i] = mono[start + i] * win[i]; im[i] = 0; }
+    fft(re, im);
+    for (let k = 0; k < N / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
+    const f = notesInFrame(mag, sr, N);
+    const tot = f.treble.reduce((a, b) => a + b, 0) || 1;
+    f.notes = f.treble.filter((x) => x / tot > 0.12).length; // how many notes are clearly sounding
+    const prev = frames[frames.length - 1];
+    f.steady = prev ? dot(unit(f.treble), unit(prev.treble)) : 1; // same notes as a moment ago?
+    frames.push({ t: (start + N / 2) / sr, ...f });
+    if (performance.now() - last > 40) { onProgress(0.15 + 0.8 * (start / mono.length)); await pause(); last = performance.now(); }
+  }
+  if (!frames.length || beats.length < 2) return { found, beats, perBeat: null };
+  // average the notes over each beat
+  const quiet = Math.max(...frames.map((f) => f.energy)) * 1e-4;
+  const perBeat = [];
+  for (let b = 0; b < beats.length; b++) {
+    const t0 = beats[b], t1 = beats[b + 1] ?? t0 + (beats[b] - beats[b - 1]);
+    const inside = frames.filter((f) => f.t >= t0 && f.t < t1);
+    const use = inside.length ? inside : [frames.reduce((a, f) => (Math.abs(f.t - (t0 + t1) / 2) < Math.abs(a.t - (t0 + t1) / 2) ? f : a))];
+    const treble = new Array(12).fill(0), bass = new Array(12).fill(0);
+    let loud = 0, steady = 0, notes = 0;
+    for (const f of use) {
+      f.treble.forEach((x, i) => { treble[i] += x; });
+      f.bass.forEach((x, i) => { bass[i] += x; });
+      loud += f.energy; steady += f.steady; notes += f.notes;
+    }
+    const n = use.length;
+    perBeat.push({ treble: loud / n < quiet ? new Array(12).fill(0) : treble, bass, steady: steady / n, notes: notes / n });
+  }
+  return { found, beats, perBeat };
+}
+
+// Every beat's score for each of the 24 chords (index: see chordIndex) and, last, "no chord".
+export const beatChordScores = (perBeat, tune = TUNE) => perBeat.map((f) => beatScores(f, tune));
+// Index of a chord's plain major/minor version in beatChordScores rows ("E2" and "Esus2" -> E,
+// "C#m7" -> C#m), or -1.
+export function chordIndex(name) {
+  const m = /^([A-G])(#|b)?(.*)$/.exec(String(name).trim());
+  if (!m) return -1;
+  const pc = ("C D EF G A B".indexOf(m[1]) + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0) + 12) % 12;
+  const minor = /^(m(?!aj)|min|-)/.test(m[3]);
+  return TEMPLATES.findIndex((t) => t.root === pc && t.name.endsWith("m") === minor);
+}
+export const NO_CHORD = TEMPLATES.length;
 
 function runsOf(path, beats) {
   const runs = [];

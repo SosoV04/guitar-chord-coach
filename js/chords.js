@@ -78,12 +78,33 @@ export function findChord(name) {
   const canon = SPELL[p.pc] + p.quality;
   const lib = CHORDS.find((c) => c.name === canon);
   if (lib) return { ...lib, name };
-  const shapes = SHAPES[p.quality];
+  // names charts use for chords this library has under another name, or a simpler chord
+  // that sounds close enough to strum along: E2 -> Eadd9/Esus2, Bsus -> Bsus4 -> B,
+  // C#m7 -> C#m, G/B -> G
+  for (const alt of easier(p.quality)) {
+    const c = CHORDS.find((x) => x.name === SPELL[p.pc] + alt);
+    if (c) return { ...c, name, ...(alt === p.quality ? {} : { tip: `Played as ${c.name}.` }) };
+  }
+  const shapes = SHAPES[p.quality] ?? SHAPES[easier(p.quality).find((q) => SHAPES[q] && !/sus|add/.test(q))];
   if (!shapes) return undefined;
   const options = shapes.map((sh) => ({ sh, f: (p.pc - sh.base + 12) % 12 || 12 }));
   options.sort((a, b) => a.f - b.f);
   const { sh, f } = options[0];
   return { name, group: "Barre", ...sh.make(f), tip: `Barre chord: index finger across fret ${f}.` };
+}
+
+// Other names for a chord quality, nearest first, ending with plain major or minor.
+function easier(q) {
+  const out = [];
+  const add = (...x) => x.forEach((y) => { if (!out.includes(y)) out.push(y); });
+  const base = q.replace(/\/.*$/, "").replace(/\s*\(open\)$/, "");
+  add(base);
+  if (/^(2|add2|add9)$/.test(base)) add("add9", "sus2");
+  if (/^sus4?$/.test(base)) add("sus4");
+  if (/^m(?!aj)|^min/.test(base)) add("m7", "m");
+  else if (/^(7|9|11|13)/.test(base)) add("7", "");
+  else add("");
+  return out;
 }
 
 // ---------- capo ----------
@@ -99,7 +120,8 @@ export const shapeName = (sounding, capo = 0) => transposeName(sounding, -(capo 
 
 // How hard a shape is for a beginner: 0 open "Start here" chords ... 3 full barre chords.
 function difficulty(name) {
-  const lib = CHORDS.find((c) => c.name === canonicalName(name));
+  const shape = findChord(canonicalName(name));
+  const lib = shape && CHORDS.find((c) => c.frets === shape.frets); // a library shape, maybe under another name (C2 -> Cadd9)
   if (!lib) return 3;
   if (lib.group === "Start here") return 0;
   if (lib.barre) return 2;

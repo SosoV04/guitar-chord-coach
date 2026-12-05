@@ -63,6 +63,7 @@ function buildView(song) {
   // a chord chart with a strumming pattern: every down-strum is checked against its chord
   const pattern = song.tab && !song.tab.notes?.length ? strumTimes(song.tab) : [];
   for (const c of entries) {
+    if (!c.note && !c.name) continue; // a break with no chord (talking)
     if (c.note) {
       const last = cues[cues.length - 1];
       const dot = { s: c.note.s, f: c.note.f, t: c.t, tech: c.tech };
