@@ -1,14 +1,15 @@
 // Play-along view: a video (uploaded file or YouTube) plus a chord/note timeline that follows it,
 // shown as chord boxes and as highlights on a full guitar neck.
 import { CHORDS, findChord, shapeName, transposeName, suggestCapo } from "./chords.js";
-import { ChordDetector, getTabAudio, getMicAudio, analyzeAudioFile, chordsFromRecording } from "./detect.js";
+import { ChordDetector, getTabAudio, getMicAudio, analyzeAudioFile, chordsFromRecording, decodeMono } from "./detect.js";
+import { alignTab, mapFromAlignment } from "./align.js";
 import { chordSVG } from "./diagram.js";
 import { fretboardSVG, fretPosition, describeChord, describeNote, noteAt, midiAt } from "./fretboard.js";
 import { playNote, strum } from "./sound.js";
 import { saveVideo, loadVideo, deleteVideo } from "./videostore.js";
 import { initGame, stopRun, refreshGame } from "./game.js";
 import { coverage } from "./readiness.js";
-import { parseAnyTab, parseTextOrChords, tabEntries, strumTimes } from "./tab.js";
+import { parseAnyTab, parseTextOrChords, tabEntries, strumTimes, beatTime } from "./tab.js";
 import { readTabFrom, isScannable } from "./tabscan.js";
 import { ORDER_ID, sortSongs } from "./order.js";
 import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
@@ -319,7 +320,8 @@ async function useFile(file) {
     $("pa-status").textContent = "Couldn't keep a copy of the video on this device (not enough space?). It works now, but you'll need to choose it again next time.";
   }
   backUpVideo(song.id, file);
-  if (song.tab) { $("pa-status").textContent = "Video added to your tab. Now line them up below."; renderTabSync(); }
+  if (song.tab?.notes?.length) { renderTabSync(); lineUpTab(); } // match every note of the tab to the video
+  else if (song.tab) { $("pa-status").textContent = "Video added to your tab. Now line them up below."; renderTabSync(); }
   else findChordsInFile(file);
 }
 
@@ -383,11 +385,19 @@ function renderTabSync() {
   $("ts-title").textContent = tabOnly() ? "Tempo" : "Line the tab up with the video";
   $("ts-hint").hidden = tabOnly();
   $("ts-now").hidden = tabOnly();
-  const t = tab.offset;
-  $("ts-info").textContent = `Tab starts at ${fmt(t)}.${String(Math.round((t % 1) * 100)).padStart(2, "0")} · ${tab.notes.length ? `${tab.notes.length} notes` : `${tab.chords.length} chords`}`;
+  $("ts-align").hidden = tabOnly() || !tab.notes.length;
+  updateDetectHelp();
+  const t = tab.map?.length ? tab.map[0][1] : tab.offset;
+  $("ts-info").textContent = `${tab.map?.length ? "Lined up note by note. " : ""}Tab starts at ${fmt(t)}.${String(Math.round((t % 1) * 100)).padStart(2, "0")} · ${tab.notes.length ? `${tab.notes.length} notes` : `${tab.chords.length} chords`}`;
 }
 
 function moveTab(change) {
+  // lined up note by note: moving the start moves every note; a new tempo starts over
+  if (song.tab.map && change.offset !== undefined) {
+    const d = change.offset - song.tab.offset;
+    song.tab.map = song.tab.map.map(([b, t]) => [b, Math.round((t + d) * 1000) / 1000]);
+  }
+  if (change.bpm !== undefined && change.bpm !== song.tab.bpm) delete song.tab.map;
   Object.assign(song.tab, change);
   song.tab.offset = Math.max(0, Math.round(song.tab.offset * 100) / 100);
   applyTab();
@@ -420,7 +430,10 @@ function openSong(s) {
   lastActive = -2;
   $("pa-title").value = s.title === "Untitled song" ? "" : s.title;
   $("pa-url").value = s.videoId ? `https://www.youtube.com/watch?v=${s.videoId}` : "";
-  $("pa-status").textContent = "";
+  // songs captured before the capo setting existed (or before the capo was spotted)
+  const capoNote = autoCapo(s);
+  if (capoNote) persist();
+  $("pa-status").textContent = capoNote.trim();
   renderCapo();
   try { localStorage.setItem("current-song", s.id); } catch { /* ignore */ }
   renderSongList();
@@ -631,7 +644,8 @@ function addDetected(name, t) {
 
 function updateDetectHelp() {
   const file = isFile();
-  $("pa-listen").textContent = file ? "🎧 Find the chords" : "🎧 Listen & detect chords";
+  const tabNotes = !!song?.tab?.notes?.length;
+  $("pa-listen").textContent = tabNotes ? (file ? "🎯 Line up the tab" : "🎧 Listen (to line up the tab)") : file ? "🎧 Find the chords" : "🎧 Listen & detect chords";
   $("pa-mic").hidden = file || !!detector;
   $("pa-detect-help").innerHTML = file
     ? "Chords are found automatically when you choose a video. Press the button to run it again (for example after clearing the chords)."
@@ -651,7 +665,55 @@ function stopListening(message = "") {
   detector = null;
   setListening(false);
   $("pa-status").textContent = message;
-  if (rec && forSong) refineChords(rec, forSong);
+  if (!rec || !forSong) return;
+  // a tab with notes: what was heard is used to line the tab up, not to find chords
+  if (forSong.tab?.notes?.length) { recordings.set(forSong.id, rec); if (song === forSong) lineUpTab(); }
+  else refineChords(rec, forSong);
+}
+
+// ---------- lining a tab up with the video, note by note (align.js) ----------
+const recordings = new Map(); // song id -> what was heard while listening to its YouTube video
+async function lineUpTab() {
+  const forSong = song, tab = forSong.tab;
+  if (!tab?.notes?.length || analysing) return;
+  let audio = null;
+  if (isFile()) {
+    const file = await loadVideo(forSong.id);
+    if (!file) { $("pa-status").textContent = "Choose the video again first, then press 🎯 Line up the tab."; return; }
+    try { audio = await decodeMono(file); } catch { $("pa-status").textContent = "This browser can't read the sound from this file. Line the tab up by hand below."; return; }
+  } else {
+    const rec = recordings.get(forSong.id);
+    if (!rec) {
+      $("pa-status").textContent = "To line the tab up with a YouTube video, I need to hear it: press “🎧 Listen”, share the tab's audio and play the video through the part with the tab (all of it). Press Stop when it's done and I'll line it up.";
+      return;
+    }
+    audio = { mono: rec.mono, sr: rec.sr };
+  }
+  analysing = true;
+  $("ts-align").disabled = true;
+  $("pa-progress").hidden = false;
+  const bar = $("pa-progress").firstElementChild;
+  $("pa-status").textContent = "Lining the tab up with the video, note by note…";
+  try {
+    // if you already set the start by hand, look around there
+    const nominal = ((tab.notes[tab.notes.length - 1].beat - tab.notes[0].beat) * 60) / tab.bpm;
+    const near = !tab.map && tab.offset > 0 ? [tab.offset - 20, tab.offset + nominal * 2.5 + 20] : null;
+    const r = await alignTab(tab, audio.mono, audio.sr, { near, onProgress: (p) => { bar.style.width = `${Math.round(p * 100)}%`; } });
+    if (!r) { $("pa-status").textContent = "I couldn't find the tab's notes in the video. Line it up by hand below."; return; }
+    tab.map = mapFromAlignment(tab, r.times);
+    tab.bpm = r.bpm;
+    tab.offset = Math.round(beatTime(tab, 0) * 100) / 100; // where beat 0 falls, for moving it by hand
+    if (song === forSong) { applyTab(); } else { forSong.chords = forSong.chords.filter((c) => !c.tab && !c.auto).concat(tabEntries(tab)).sort((a, b) => a.t - b.t); forSong.updatedAt = Date.now(); saveSongs(); pushSong(forSong); }
+    $("pa-status").textContent = `Lined up all ${tab.notes.length} notes: the tab starts at ${fmt(r.start)} and is played at about ${r.bpm} bpm, speeding up and slowing down with the video.` +
+      (r.confidence < 0.45 ? " It wasn't a clear match, so check a few notes (the video might have a lot of talking or other instruments)." : "");
+  } catch (err) {
+    $("pa-status").textContent = `Couldn't line the tab up (${err.message}).`;
+  } finally {
+    analysing = false;
+    $("ts-align").disabled = false;
+    $("pa-progress").hidden = true;
+    bar.style.width = "0";
+  }
 }
 
 // After listening: read everything that was heard again, the whole stretch at once and lined
@@ -676,6 +738,7 @@ async function refineChords(rec, forSong) {
 // browser can't decode this file's audio.
 async function findChordsInFile(file) {
   if (analysing) return;
+  if (song.tab?.notes?.length) return lineUpTab(); // the tab already says what's played, just not when
   if (!file) file = await loadVideo(song.id);
   if (!file) { $("pa-status").textContent = "Choose the video again first."; return; }
   const forSong = song;
@@ -733,7 +796,9 @@ async function startListening(useMic) {
       ? "Listening. Press play on the video."
       : name ? `Listening… hearing ${name}` : "Listening… no clear chord right now";
   };
-  detector = new ChordDetector({ getTime: now, isPlaying: media.playing, getSpeed: media.speed, onChord: addDetected, onFrame });
+  // with a tab of notes, listening only records the sound (to line the tab up afterwards)
+  const onChord = song.tab?.notes?.length ? () => {} : addDetected;
+  detector = new ChordDetector({ getTime: now, isPlaying: media.playing, getSpeed: media.speed, onChord, onFrame });
   detector.song = song;
 
   if (isFile() && !useMic) {
@@ -822,6 +887,7 @@ export function initPlayAlong() {
     if (e.target.id === "pa-clockrestart") { media.seek(0); media.play(); }
   });
   $("ts-now").addEventListener("click", () => moveTab({ offset: now() }));
+  $("ts-align").addEventListener("click", () => lineUpTab());
   $("pa-tabsync").addEventListener("click", (e) => {
     const d = e.target.dataset.shift;
     if (d) moveTab({ offset: song.tab.offset + Number(d) });

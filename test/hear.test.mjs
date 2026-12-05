@@ -111,6 +111,88 @@ function capoSong(seed) {
   [true, true, false, false].forEach((e, k) => score(`capo 4: ${e ? "right shape" : "wrong shape / nothing"}`, e, got[k]));
 }
 
+// ---------- the Stairway solo, every picked note its own cue (as from an imported tab) ----------
+import fs from "fs";
+const SOLO = JSON.parse(fs.readFileSync(new URL("./stairway-solo.json", import.meta.url))).tab.notes.slice(0, 80);
+function soloCues(bpm) {
+  const cues = [];
+  for (const n of SOLO) {
+    const t = 1 + (n.beat * 60) / bpm, midi = OPEN[n.s] + n.f;
+    const last = cues[cues.length - 1];
+    if (last && n.tech) { last.all.push({ t, midi }); continue; }
+    cues.push({ t, notes: true, picked: [{ t, midi }], all: [{ t, midi }] });
+  }
+  cues.forEach((c, i) => {
+    const next = cues[i + 1];
+    const lastDot = Math.max(...c.all.map((d) => d.t));
+    c.deadline = Math.max(c.t + 0.4, Math.min(next ? next.t + 0.1 : Infinity, lastDot + 0.6));
+    c.spec = { kind: "notes", notes: c.picked };
+  });
+  return cues;
+}
+// soft: share of picks played very softly (no clear pick sound); wrong: play a semitone off
+function soloAudio(cues, { soft = 0.3, wrong = false, seed = 1, skip = null } = {}) {
+  setSeed(seed);
+  const end = cues[cues.length - 1].t + 2;
+  const buf = new Float32Array(Math.round(end * SR));
+  for (const [ci, c] of cues.entries()) for (const [k, d] of c.all.entries()) {
+    if (skip?.has(ci)) continue;
+    const t = d.t + (rand() - 0.5) * 0.08;
+    const amp = k > 0 ? 0.08 : rand() < soft ? 0.07 : 0.3; // hammer-ons/slides are always soft
+    pluck(buf, Math.round(t * SR), d.midi + (wrong ? 1 : 0), amp);
+  }
+  micColour(buf);
+  return buf;
+}
+// the game's listening loop. multi = new (all open cues + pitch without a pick), else old.
+function runGame(buf, cues, multi) {
+  const judge = new Judge([]);
+  const onset = new OnsetTracker(SR);
+  const tape = new AudioTape(SR);
+  const st = cues.map(() => "pending");
+  let nextCheck = 0;
+  for (let pos = 0; pos + 1024 <= buf.length; pos += 1024) {
+    const chunk = buf.subarray(pos, pos + 1024);
+    tape.push(chunk);
+    for (const t of onset.push(chunk)) judge.addOnset(t - 0.006, t - 0.006);
+    const now = tape.time;
+    cues.forEach((c, i) => { if (st[i] === "pending" && now > c.deadline && (multi || i === st.indexOf("pending"))) st[i] = "miss"; });
+    if (now < nextCheck) continue;
+    nextCheck = now + 0.05;
+    const first = st.indexOf("pending");
+    if (first < 0) break;
+    const open = multi ? cues.map((c, i) => ({ c, i })).filter(({ c, i }) => st[i] === "pending" && c.t - EARLY <= now + 0.05 && c.deadline >= now - 1).slice(0, 8) : [{ c: cues[first], i: first }];
+    const f = judge.checkMany(tape, now, open.map(({ c, i }) => ({ spec: c.spec, t: c.t, from: c.t - EARLY, to: c.deadline, i })));
+    if (f) { judge.consumeBefore(f.onset); st[f.cue.i] = "hit"; continue; }
+    if (!multi) continue;
+    for (const { c, i } of open) {
+      if (now < c.t + 0.12 || now > c.t + 0.45) continue;
+      if (judge.heardWithoutPick(tape, c.t - 0.06, Math.min(now, c.t + 0.35), c.spec.notes.map((n) => n.midi))) { st[i] = "hit"; break; }
+    }
+  }
+  return st.map((x) => x === "hit");
+}
+function soloSong(seed) {
+  for (const bpm of [60, 90]) {
+    const cues = soloCues(bpm);
+    const right = soloAudio(cues, { seed });
+    const wrongBuf = soloAudio(cues, { seed, wrong: true });
+    const silent = new Float32Array(right.length); micColour(silent);
+    for (const [label, buf, expect] of [["right notes", right, true], ["a semitone off", wrongBuf, false], ["silent", silent, false]]) {
+      const o = runGame(buf, cues, false), n = runGame(buf, cues, true);
+      cues.forEach((_, k) => { score(`solo @${bpm}: ${label} (old way)`, expect, o[k]); score(`solo @${bpm}: ${label}`, expect, n[k]); });
+    }
+    // you miss every 4th note: the notes you did play should still count
+    const skip = new Set(cues.map((_, i) => i).filter((i) => i % 4 === 2));
+    const some = soloAudio(cues, { seed, skip });
+    const o = runGame(some, cues, false), n = runGame(some, cues, true);
+    cues.forEach((_, k) => {
+      const lbl = skip.has(k) ? "skipped notes" : "played notes, some skipped";
+      score(`solo @${bpm}: ${lbl} (old way)`, !skip.has(k), o[k]); score(`solo @${bpm}: ${lbl}`, !skip.has(k), n[k]);
+    });
+  }
+}
+
 const RIFF = [[1, 6], [2, 6], [3, 4], [2, 6], [3, 4], [3, 6], [3, 4], [2, 6], [1, 7], [2, 6], [3, 4], [2, 6], [0, 7], [1, 6], [2, 4], [1, 6]];
 function riffSong(seed, mode) {
   setSeed(seed);
@@ -138,11 +220,13 @@ for (let s = 1; s <= 12; s++) {
   repeatSong(300 + s);
   capoSong(500 + s);
 }
+soloSong(1); soloSong(2);
 for (let s = 1; s <= 4; s++) for (const m of ["right", "wrong", "wrong-string", "silent", "talk"]) riffSong(400 + s * 7, m);
 
 // wrong-string riff notes a fourth up often land on another note of the same riff, so that one
 // can't score high; everything else should be judged right nearly every time
 const NEED = { "riff: wrong-string": 0.5 };
+for (const k of ["60", "90"]) for (const l of ["right notes", "a semitone off", "silent", "skipped notes", "played notes, some skipped"]) NEED[`solo @${k}: ${l} (old way)`] = 0; // for comparison only
 let failed = false;
 console.log("Cues judged correctly");
 for (const [k, t] of Object.entries(tally)) {

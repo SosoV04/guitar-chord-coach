@@ -6,7 +6,7 @@ import { AudioTape, OnsetTracker, Judge, spectrumOf, describe, TUNE } from "./he
 import { NOTE_NAMES, OPEN_MIDI, STRING_SHORT } from "./fretboard.js";
 import { findChord, shapeName } from "./chords.js";
 import { readiness } from "./readiness.js";
-import { strumTimes } from "./tab.js";
+import { strumTimes, beatTime } from "./tab.js";
 
 const $ = (id) => document.getElementById(id);
 const PPS = 170;          // pixels per second the tab moves
@@ -122,7 +122,7 @@ function buildView(song) {
     ? dots.filter((d) => !d.tech && d.cue.notes).map((d) => ({ t: d.t, up: false, pick: true }))
       .concat(cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false })))
     : song.strums?.length ? song.strums : cues.filter((c) => !c.notes).map((c) => ({ t: c.t, up: false }));
-  const labels = song.tab ? (song.tab.chords ?? []).map((c) => ({ t: song.tab.offset + (c.beat * 60) / song.tab.bpm, name: c.name })) : [];
+  const labels = song.tab ? (song.tab.chords ?? []).map((c) => ({ t: beatTime(song.tab, c.beat), name: c.name })) : [];
   return { cues, dots, strums, labels, pps };
 }
 
@@ -157,26 +157,40 @@ function listen() {
 
   if (!run || run.countdown || run.done || !judge || tape.time < mic.nextCheck) return;
   mic.nextCheck = tape.time + 0.05;
-  const cue = view.cues.find((c) => c.status === "pending");
-  if (!cue) return;
-  const from = cue.t - EARLY, to = run.waitMode ? Infinity : cue.deadline;
-  const o = judge.check(tape, tape.time, cue.spec, from, to);
-  if (o) { judge.consumeBefore(o); hit(cue, o.song); }
+  const first = view.cues.find((c) => c.status === "pending");
+  if (!first) return;
+  // the cues you could be playing right now: just the next one in "wait for me", otherwise
+  // every waiting cue whose window is open (fast runs have several)
+  const open = run.waitMode ? [first]
+    : view.cues.filter((c) => c.status === "pending" && c.t - EARLY <= songNow + 0.05 && c.deadline >= songNow - 1).slice(0, 8);
+  const found = judge.checkMany(tape, tape.time, open.map((c) => ({
+    spec: c.spec, t: c.t, from: c.t - EARLY, to: run.waitMode ? Infinity : c.deadline, ref: c,
+  })));
+  if (found) { judge.consumeBefore(found.onset); hit(found.cue.ref, found.onset.song); return; }
+  // a note whose pitch is there at the right time counts even if its pick wasn't heard
+  if (run.waitMode || !api.media.playing()) return;
+  const toTape = (songT) => tape.time - (songNow - songT) / speed - lag;
+  for (const c of open) {
+    if (!c.notes || songNow < c.t + 0.12 || songNow > c.t + 0.45) continue;
+    const midis = c.spec.notes.map((n) => n.midi);
+    if (judge.heardWithoutPick(tape, toTape(c.t - 0.06), toTape(Math.min(songNow, c.t + 0.35)), midis)) { hit(c, null); return; }
+  }
 }
 
 function multiplier() { return Math.min(4, 1 + Math.floor(run.streak / 5)); }
 function feedback(text, color) { pop = { text, color, at: performance.now() }; }
 
+// when: song time it was played, or null when the note was heard but not its pick
 function hit(cue, when) {
-  const off = when - cue.t;
-  const perfect = run.waitMode || Math.abs(off) <= PERFECT;
+  const off = when === null ? 0 : when - cue.t;
+  const perfect = run.waitMode || (when !== null && Math.abs(off) <= PERFECT);
   cue.status = perfect ? "perfect" : "good";
   cue.at = performance.now();
   run.streak++;
   run.best = Math.max(run.best, run.streak);
   run.score += (perfect ? 100 : 60) * multiplier();
   run[cue.status]++;
-  feedback(perfect ? (run.waitMode ? "Yes!" : "Perfect!") : off < 0 ? "Good, a bit early" : "Good, a bit late", perfect ? HIT : "#4aa8ff");
+  feedback(perfect ? (run.waitMode ? "Yes!" : "Perfect!") : when === null ? "Good" : off < 0 ? "Good, a bit early" : "Good, a bit late", perfect ? HIT : "#4aa8ff");
   if (run.waiting) { run.waiting = false; message(""); api.media.play(); }
   updateScore();
 }

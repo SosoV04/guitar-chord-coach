@@ -256,8 +256,12 @@ export class AudioTape {
     this.n = 0; // samples written so far
   }
   push(samples) {
-    for (let i = 0; i < samples.length; i++) this.buf[(this.n + i) % this.buf.length] = samples[i];
+    let e = 0;
+    for (let i = 0; i < samples.length; i++) { this.buf[(this.n + i) % this.buf.length] = samples[i]; e += samples[i] * samples[i]; }
     this.n += samples.length;
+    // background level (dB): follows quiet moments quickly, loud ones very slowly
+    const db = 10 * Math.log10(e / (samples.length || 1) + 1e-12);
+    this.floor = this.floor === undefined ? db : this.floor + (db < this.floor ? 0.1 : 0.002) * (db - this.floor);
   }
   get time() { return this.n / this.sr; }
   // audio between two times (seconds on the tape), or null if it has already been overwritten
@@ -293,10 +297,19 @@ export class Judge {
   // now: tape time. from/to: song-time window in which the cue may be played.
   // Returns the onset that played the cue, or null.
   check(tape, now, cue, from, to) {
-    const chord = cue.kind === "chord";
+    return this.checkMany(tape, now, [{ spec: cue, from, to, t: (from + to) / 2 }])?.onset ?? null;
+  }
+
+  // Several cues at once (fast runs): each new pick sound is matched to whichever waiting cue
+  // it fits, nearest in time first, so a missed note doesn't swallow the next one's pick.
+  // cues: [{ spec, from, to, t }]. Returns { onset, cue } or null.
+  checkMany(tape, now, cues) {
     for (let i = 0; i < this.onsets.length; i++) {
       const o = this.onsets[i];
-      if (o.used || o.song < from || o.song > to) continue;
+      if (o.used) continue;
+      const fits = cues.filter((c) => o.song >= c.from && o.song <= c.to);
+      if (!fits.length) { if (now - o.t > 1) o.used = true; continue; }
+      const chord = fits.some((c) => c.spec.kind === "chord");
       const next = this.onsets.slice(i + 1).find((x) => x.t > o.t + 0.05);
       const end = Math.min(now, next ? next.t - 0.01 : Infinity, o.t + 0.4);
       const span = end - o.t;
@@ -306,15 +319,34 @@ export class Judge {
       if (span < enough && !(next && span >= 0.06)) continue;
       const audio = tape.slice(o.t + 0.012, end);
       if (!audio) { o.used = true; continue; }
-      const { L, level } = spectrumOf(audio, tape.sr);
-      const r = chord ? isChord(L, cue.name, this.book, this.tune) : hasNote(L, notesNear(cue.notes, o.song), this.tune);
-      o.score = r.score;
-      if (r.ok) { o.used = true; return o; }
+      const { L } = spectrumOf(audio, tape.sr);
+      fits.sort((a, b) => Math.abs(a.t - o.song) - Math.abs(b.t - o.song));
+      for (const c of fits) {
+        const r = c.spec.kind === "chord" ? isChord(L, c.spec.name, this.book, this.tune) : hasNote(L, notesNear(c.spec.notes, o.song), this.tune);
+        if (r.ok) { o.used = true; return { onset: o, cue: c }; }
+      }
       // give it one more look with more sound, then let it go: a wrong chord or a noise
       if (next || span >= 0.38) o.used = true;
     }
     return null;
   }
+
+  // Notes played without a clear pick sound (soft picking, legato, a slide into the note): is
+  // the note's pitch there now, when it wasn't just before? t0..t1: tape times around when the
+  // note is due; midis: the note(s).
+  heardWithoutPick(tape, t0, t1, midis) {
+    const now = tape.slice(t0, t1), before = tape.slice(t0 - 0.25, t0);
+    if (!now || now.length < tape.sr * 0.08) return false;
+    let e = 0;
+    for (const x of now) e += x * x;
+    if (10 * Math.log10(e / now.length + 1e-12) < (tape.floor ?? -90) + 12) return false; // just the room
+    const a = hasNote(spectrumOf(now, tape.sr).L, midis, this.tune);
+    if (!a.ok) return false;
+    if (!before) return true;
+    const b = hasNote(spectrumOf(before, tape.sr).L, midis, this.tune);
+    return !b.ok || a.score > b.score + 0.15; // already ringing from before doesn't count
+  }
+
   // after a hit, the rest of that strum (and its echoes) shouldn't count for the next cue
   consumeBefore(o) { for (const x of this.onsets) if (x.t <= o.t + 0.06) x.used = true; }
 }
