@@ -237,3 +237,62 @@ export function lessonScore(found, truth) {
   }).length;
   return { right: ok / n, junk };
 }
+
+// A whole song played from a chord chart (sections in an order), with a capo: the guitarist
+// plays open shapes and the song sounds `capo` semitones higher. Chart chords are named as they
+// sound (E2, C#m7, Bsus count as E, C#m, B). Each chord lasts 2, 4 or 8 beats; the same strum
+// pattern every bar. Returns { mono, truth: [{ t, name }], bpm, pattern, barBeats, intro }.
+const SHAPE_OF = { G: [3, 2, 0, 0, 3, 3], C: [-1, 3, 2, 0, 3, 3], Em: [0, 2, 2, 0, 0, 0], Am: [-1, 0, 2, 2, 1, 0], D: [-1, -1, 0, 2, 3, 2], Bm: [-1, 2, 4, 4, 3, 2] };
+export const plainChord = (n) => { const m = /^([A-G](?:#|b)?)(m(?!aj))?/.exec(n || ""); return m ? m[1] + (m[2] || "") : null; };
+export function makeChartSong(s, chart, opts = {}) {
+  setSeed(s);
+  const capo = opts.capo ?? 4;
+  const bpm = opts.bpm ?? 68 + Math.floor(rand() * 20);
+  const beat = 60 / bpm;
+  const barBeats = opts.barBeats ?? 4;
+  // pattern in beats: "d-du-udu" = 0, 1, 1.5, 2.5, 3, 3.5
+  const pattern = opts.pattern ?? (barBeats === 3 ? [0, 1, 1.5, 2, 2.5] : [0, 1, 1.5, 2.5, 3, 3.5]);
+  const order = opts.order ?? chart.order;
+  const intro = opts.intro ?? 6; // talking before the song
+  const plan = [];
+  for (const [j, k] of order.entries()) {
+    if (j && j === opts.breakAt) plan.push([null, 12]); // stops to talk for a while
+    const chords = chart.sections[k].chords;
+    for (let i = 0; i < chords.length; i++) {
+      // mostly one bar; sometimes two; sometimes two chords share a bar
+      const r = rand();
+      if (r < 0.15 && i + 1 < chords.length && barBeats === 4) { plan.push([chords[i], 2], [chords[i + 1], 2]); i++; }
+      else plan.push([chords[i], r > 0.8 ? barBeats * 2 : barBeats]);
+    }
+  }
+  const totalBeats = plan.reduce((a, p) => a + p[1], 0);
+  const duration = intro + totalBeats * beat + 3;
+  const mono = new Float32Array(Math.round(duration * SR));
+  if (intro) talk(mono, 0.3, intro - 0.8, 0.05);
+  const truth = [];
+  let b = 0;
+  for (const [name, len] of plan) {
+    const t0 = intro + b * beat;
+    if (!name) { talk(mono, t0 + 0.3, len * beat - 0.6, 0.05); if (truth.at(-1)?.name) truth.push({ t: t0, name: null }); b += len; continue; }
+    const FLAT = { "D#": "Eb", "G#": "Ab", "A#": "Bb", Db: "C#", Gb: "F#" };
+    const written = plainChord(name), root = written.replace("m", ""), minor = written.endsWith("m");
+    const pc = (NOTE.indexOf(FLAT[root] || root) + (opts.shift ?? 0) + 12) % 12; // shift: played in another key
+    const sound = NOTE[pc] + (minor ? "m" : "");
+    if (!truth.length || truth[truth.length - 1].name !== sound) truth.push({ t: t0, name: sound });
+    const shape = NOTE[(pc - capo + 12) % 12] + (minor ? "m" : "");
+    const frets = (SHAPE_OF[shape] || findChord(shape).frets).map((f) => (f < 0 ? f : f + capo));
+    for (let bb = 0; bb < len; bb += barBeats) for (const p of pattern) {
+      if (bb + p >= len) continue;
+      strum(mono, t0 + (bb + p) * beat + (rand() - 0.5) * 0.02, frets, 0.12, p % 1 !== 0, t0 + len * beat);
+    }
+    if (opts.singer ?? true) {
+      const tones = [0, minor ? 3 : 4, 7].map((x) => 60 + ((pc + x) % 12));
+      for (let k = 0; k < len; k++) if (rand() < 0.7) sing(mono, t0 + k * beat, beat * 0.9, rand() < 0.3 ? pick(tones) + pick([2, -1, 5]) : pick(tones), 0.04);
+    }
+    b += len;
+  }
+  let hp = 0, px = 0;
+  for (let i = 0; i < mono.length; i++) { hp = 0.98 * (hp + mono[i] - px); px = mono[i]; mono[i] = hp + 0.002 * (rand() * 2 - 1); }
+  truth.push({ t: intro + totalBeats * beat, name: null });
+  return { mono, truth, bpm, pattern, barBeats, intro };
+}
