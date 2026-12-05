@@ -83,7 +83,7 @@ function sing(buf, t, dur, midi, amp) {
 }
 
 // speech: syllables whose pitch glides (100-200 Hz voices), with breathy noise and pauses
-function talk(buf, t, dur, amp) {
+export function talk(buf, t, dur, amp) {
   let s = t;
   while (s < t + dur) {
     const syl = 0.08 + rand() * 0.22;

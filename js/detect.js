@@ -288,7 +288,8 @@ function findStrums(mono, sr) {
 }
 
 // onProgress(fraction 0-1). Returns { chords: [{ t, name }], strums: [{ t, up }], bpm, duration }.
-export async function analyzeAudioFile(file, onProgress = () => {}) {
+// The file's soundtrack as one channel: { mono, sr }.
+export async function decodeMono(file) {
   const audio = await decodeAudio(file);
   const sr = audio.sampleRate;
   const mono = audio.getChannelData(0).slice();
@@ -297,6 +298,11 @@ export async function analyzeAudioFile(file, onProgress = () => {}) {
     for (let i = 0; i < mono.length; i++) mono[i] += ch[i];
   }
   if (audio.numberOfChannels > 1) for (let i = 0; i < mono.length; i++) mono[i] /= audio.numberOfChannels;
+  return { mono, sr };
+}
+
+export async function analyzeAudioFile(file, onProgress = () => {}) {
+  const { mono, sr } = await decodeMono(file);
 
   // the whole song at once: beats first, then the most likely chord on each beat (chordtrack.js)
   const { chords, bpm } = await chordTrack(mono, sr, (p) => onProgress(p * 0.95));

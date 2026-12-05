@@ -202,7 +202,21 @@ function clean(tab) {
 const round = (x) => Math.round(x * 1000) / 1000;
 
 // ---------- turning beats into video times ----------
-export const beatTime = (tab, beat) => tab.offset + (beat * 60) / tab.bpm;
+// When a beat is played in the video. With tab.map (anchors [beat, seconds] from lining the tab
+// up with the video, note by note) it follows the player's real timing, speeding up and slowing
+// down; without it, a steady tempo from tab.offset.
+export function beatTime(tab, beat) {
+  const m = tab.map;
+  if (!m?.length) return tab.offset + (beat * 60) / tab.bpm;
+  if (m.length === 1) return m[0][1] + ((beat - m[0][0]) * 60) / tab.bpm;
+  const spb = (m[m.length - 1][1] - m[0][1]) / (m[m.length - 1][0] - m[0][0] || 1); // overall pace
+  if (beat <= m[0][0]) return m[0][1] - (m[0][0] - beat) * spb;
+  if (beat >= m[m.length - 1][0]) return m[m.length - 1][1] + (beat - m[m.length - 1][0]) * spb;
+  let lo = 0, hi = m.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (m[mid][0] <= beat) lo = mid; else hi = mid; }
+  const [b0, t0] = m[lo], [b1, t1] = m[hi];
+  return t0 + ((beat - b0) / (b1 - b0)) * (t1 - t0);
+}
 
 // Timeline entries for the play-along view and the game.
 export function tabEntries(tab) {
@@ -226,6 +240,7 @@ export function parseTabJSON(text) {
   if (!Array.isArray(tab.notes) && Array.isArray(tab.chords)) tab.notes = [];
   if (!Array.isArray(tab.notes)) throw new Error("That file isn't a Chord Coach tab.");
   const out = { title: data.title ?? tab.title ?? "", bpm: tab.bpm || 100, offset: tab.offset || 0, notes: tab.notes, chords: tab.chords ?? [] };
+  if (Array.isArray(tab.map)) out.map = tab.map;
   if (tab.barBeats) out.barBeats = tab.barBeats;
   if (tab.strum) out.strum = tab.strum;
   return out;

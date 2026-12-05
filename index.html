@@ -209,9 +209,10 @@
 
       <div class="tab-sync" id="pa-tabsync" hidden>
         <strong id="ts-title">Line the tab up with the video</strong>
-        <p class="hint" id="ts-hint">Play the video and pause right where the first note of the riff is played, then press <b>Start the tab here</b>. If the tab gets ahead of or behind the video later on, change the tempo.</p>
+        <p class="hint" id="ts-hint">Press <b>🎯 Line up the tab</b> and I'll listen to the video and match every note of the tab to the moment it's played (for YouTube, press 🎧 Listen first and play the part with the tab). Or do it by hand: pause right where the first note is played and press <b>Start the tab here</b>, then set the tempo.</p>
         <div class="row">
-          <button class="primary" id="ts-now">⏱ Start the tab here</button>
+          <button class="primary" id="ts-align">🎯 Line up the tab</button>
+          <button class="secondary" id="ts-now">⏱ Start the tab here</button>
           <button class="secondary" data-shift="-0.1">◀ 0.1s</button>
           <button class="secondary" data-shift="0.1">0.1s ▶</button>
           <label>Tempo <input type="number" id="ts-bpm" min="20" max="300" step="1" inputmode="numeric"> bpm</label>
