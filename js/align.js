@@ -148,7 +148,7 @@ function dtw(A, B, j0 = 0, j1 = B.length) {
 }
 
 // ---------- pick sounds, for the final snap ----------
-function onsets(x, sr) {
+export function onsets(x, sr) {
   const n = 512, hop = 128;
   const win = new Float32Array(n).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n));
   const re = new Float32Array(n), im = new Float32Array(n);

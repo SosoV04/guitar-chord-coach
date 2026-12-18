@@ -11,6 +11,7 @@ import { initGame, stopRun, refreshGame } from "./game.js";
 import { coverage } from "./readiness.js";
 import { parseAnyTab, parseTextOrChords, tabEntries, strumTimes, beatTime } from "./tab.js";
 import { readTabFrom, isScannable } from "./tabscan.js";
+import { initVidWatch, resetVidWatch } from "./vidwatch.js";
 import { ORDER_ID, sortSongs } from "./order.js";
 import { initSync, pushSong, deleteSong, uploadVideo, downloadVideo, removeVideo, signedIn, VIDEO_LIMIT } from "./sync.js";
 
@@ -337,6 +338,7 @@ function applyTab() {
 // A PDF or picture of a tab or chord chart. A PDF made from text is read exactly and imported
 // straight away; anything read by OCR goes into the paste box first, to check and fix.
 let pastedName = "";
+let fromVideo = false; // the paste box holds a tab read from this song's video
 async function importScanned(file) {
   const status = (text) => { $("pa-status").textContent = text; };
   const { text, ocr } = await readTabFrom(file, status);
@@ -353,6 +355,7 @@ async function importScanned(file) {
   const box = $("pa-tabtext");
   box.value = text;
   pastedName = file.name;
+  fromVideo = false;
   box.closest("details").open = true;
   status(ocr
     ? "I read the picture. Reading pictures isn't perfect, so check the text below against it: for a tab, every string needs its own line with the fret numbers in the right place; for chords, check the chord names and the strumming line (like “d  udud  udu”). Fix anything that's off, then press “Use this tab”."
@@ -425,6 +428,8 @@ function renderSongList() {
 
 function openSong(s) {
   stopRun();
+  resetVidWatch();
+  fromVideo = false;
   song = s;
   selected = -1;
   lastActive = -2;
@@ -879,8 +884,31 @@ export function initPlayAlong() {
     } catch (err) { $("pa-status").textContent = `Couldn't read that tab: ${err.message}`; $("pa-status").scrollIntoView({ block: "nearest" }); }
   });
   $("pa-tabpaste").addEventListener("click", () => {
-    try { importTab(parseTextOrChords($("pa-tabtext").value), pastedName); $("pa-tabtext").value = ""; pastedName = ""; }
-    catch (err) { $("pa-status").textContent = err.message; }
+    try {
+      const tab = parseTextOrChords($("pa-tabtext").value);
+      // a tab read from this song's own video replaces the song's tab (instead of starting a new song)
+      if (fromVideo && song.tab) { song.chords = song.chords.filter((c) => !c.tab); delete song.tab; }
+      importTab(tab, pastedName);
+      $("pa-tabtext").value = ""; pastedName = ""; fromVideo = false;
+    }
+    catch (err) { $("pa-status").textContent = err.message; return; }
+    // with the video right here, match every note to the moment it's played straight away
+    if (isFile() && !videoMissing && song.tab?.notes?.length) lineUpTab();
+  });
+  initVidWatch({
+    song: () => song,
+    video,
+    isFile: () => isFile() && !videoMissing,
+    videoBlob: () => loadVideo(song.id),
+    status: (text) => { $("pa-status").textContent = text; $("pa-status").scrollIntoView({ behavior: "smooth", block: "nearest" }); },
+    putTabText: (text) => {
+      const box = $("pa-tabtext");
+      box.value = text;
+      pastedName = "";
+      fromVideo = true;
+      box.closest("details").open = true;
+    },
+    useTab: () => $("pa-tabpaste").click(),
   });
   $("pa-empty").addEventListener("click", (e) => {
     if (e.target.id === "pa-clockplay") media.playing() ? media.pause() : media.play();
