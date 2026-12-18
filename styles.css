@@ -367,3 +367,9 @@ label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 @media (prefers-color-scheme: dark) { .badge.warn { color: #ffc94d; } }
 #playalong.gaming #gm-launch { display: none; }
 #playalong.gaming #pa-video-status { display: none; }
+
+/* Read the riff from the video */
+.vid-read { background: var(--surface); border: 2px solid #ffd23f; border-radius: var(--radius); padding: 12px 14px; margin: 10px 0; }
+.vid-read .row { margin-top: 8px; }
+.vid-read .vr-result p { margin: 6px 0; }
+#vr-overlay { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; cursor: crosshair; touch-action: none; }

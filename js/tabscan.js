@@ -9,7 +9,7 @@
 
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js";
 const PDFJS_WORKER = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
-const TESSERACT = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+export const TESSERACT = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 
 const DASHES = /[-‒-―−_]/;
 const isDash = (c) => DASHES.test(c);
@@ -40,7 +40,7 @@ export function rebuildRow(chars, unit) {
 // A line counts as a tab row if it starts with a string name and | or is mostly dashes.
 const looksLikeRow = (text) => /^\s*[a-gA-G]?\s*\|/.test(text) || (text.match(/[-‒-―−_]/g)?.length ?? 0) >= 8;
 
-function loadScript(src, global) {
+export function loadScript(src, global) {
   if (window[global]) return Promise.resolve(window[global]);
   return new Promise((resolve, reject) => {
     const s = document.createElement("script");

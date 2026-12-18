@@ -148,6 +148,7 @@
         </form>
         <div class="tab-import">
           <label class="secondary file-btn">📄 Import a tab<input type="file" id="pa-tabfile" accept=".musicxml,.xml,.txt,.json,.pdf,text/plain,application/xml,application/json,application/pdf,image/*" hidden></label>
+          <button class="secondary" id="pa-vidread" type="button">🎥 Read the riff from the video</button>
           <details class="howto paste">
             <summary>Paste a text tab or chords</summary>
             <p class="hint">Copy the tab from a website (the six lines starting with e|, B|, G|, D|, A|, E|) and paste it here. Chords work too: chords written above the lyrics, [G]ChordPro, or just a list like “G C Em Am”. Add a strumming pattern line like “d du udu” and “6/8” if the song is in 6/8.</p>
@@ -221,10 +222,41 @@
         </div>
       </div>
 
+      <div class="vid-read" id="vr" hidden>
+        <strong>🎥 Read the riff from the video</strong>
+        <p class="hint" id="vr-step"></p>
+        <div class="row" id="vr-fret-row" hidden>
+          <label>Taps 1 and 2 at
+            <select id="vr-fretA">
+              <option value="0" selected>the nut</option>
+              <option value="1">fret 1</option><option value="2">fret 2</option><option value="3">fret 3</option>
+              <option value="4">fret 4</option><option value="5">fret 5</option><option value="7">fret 7</option>
+            </select>
+          </label>
+          <label>Taps 3 and 4 at
+            <select id="vr-fretB">
+              <option value="3">fret 3</option><option value="5">fret 5</option><option value="7">fret 7</option>
+              <option value="9">fret 9</option><option value="10">fret 10</option><option value="12" selected>fret 12</option>
+              <option value="15">fret 15</option>
+            </select>
+          </label>
+        </div>
+        <div class="row" id="vr-range-row" hidden>
+          <label>From <input id="vr-from" type="text" size="6" inputmode="numeric"></label>
+          <button class="secondary" type="button" data-vr="from-now">⏱ Now</button>
+          <label>To <input id="vr-to" type="text" size="6" inputmode="numeric"></label>
+          <button class="secondary" type="button" data-vr="to-now">⏱ Now</button>
+        </div>
+        <div class="row" id="vr-buttons"></div>
+        <div class="progress" id="vr-progress" hidden><div></div></div>
+        <div class="vr-result" id="vr-result"></div>
+      </div>
+
       <div class="pa-layout">
         <div class="pa-video">
           <div class="video-wrap" id="pa-wrap"><div id="pa-player"></div>
             <video id="pa-video" playsinline controls preload="metadata" hidden></video>
+            <canvas id="vr-overlay" hidden></canvas>
             <div class="video-empty" id="pa-empty">Choose a video or paste a YouTube link to start.</div>
           </div>
           <div class="video-note" id="pa-video-status" aria-live="polite"></div>
